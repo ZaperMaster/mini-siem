@@ -1,0 +1,38 @@
+title: Uso de sudo denegado
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0040
+description: Usuario fuera de sudoers o con contraseña incorrecta varias veces.
+status: stable
+level: medium
+tags:
+    - attack.privilege_escalation
+    - attack.t1548.003
+logsource:
+    product: linux
+    service: sudo
+detection:
+    selection:
+        event.action: sudo
+        event.outcome: failure
+    condition: selection
+---
+title: Shell de root vía sudo
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0041
+status: experimental
+level: low
+logsource:
+    product: linux
+    service: sudo
+detection:
+    selection:
+        event.action: sudo
+        event.outcome: success
+        user.effective.name: root
+        process.command_line|endswith:
+            - /bash
+            - /sh
+            - /zsh
+            - ' su'
+            - ' su -'
+            - ' -i'
+            - ' -s'
+    condition: selection

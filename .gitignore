@@ -1,0 +1,35 @@
+# --- datos de ejecución (base de datos, alertas, estado) ---
+data/
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# --- descargas y ficheros que se regeneran ---
+# bases de DB-IP: se descargan cada mes (ver README)
+geoip/
+# reglas de SigmaHQ (licencia DRL): python -m minisiem sigma-import latest
+rules/sigmahq/
+rules/.sigmahq.nuevo/
+# listas descargadas y la de IPs bloqueadas (se regeneran), salvo tu lista propia
+intel/*.txt
+!intel/lista_local.txt
+# certificados y claves privadas
+tls/
+# reglas borradas desde el panel
+**/.papelera/
+# escrituras atómicas a medias
+*.tmp
+
+# --- editores y sistema ---
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

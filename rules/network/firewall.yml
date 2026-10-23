@@ -1,0 +1,95 @@
+title: Conexión bloqueada por el firewall
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0080
+name: firewall_deny
+description: Base para las correlaciones; un bloqueo suelto no es noticia.
+status: stable
+level: informational
+logsource:
+    category: firewall
+detection:
+    selection:
+        event.action: firewall_deny
+    condition: selection
+tests:
+    match:
+        - {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 22}
+    nomatch:
+        - {log.category: firewall, event.action: firewall_allow}
+---
+title: Escaneo de puertos (muchos puertos distintos bloqueados)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0081
+status: stable
+level: medium
+tags:
+    - attack.discovery
+    - attack.t1046
+correlation:
+    type: value_count
+    rules:
+        - firewall_deny
+    group-by:
+        - source.ip
+    timespan: 1m
+    condition:
+        field: destination.port
+        gte: 15
+tests:
+    match:
+        - [{log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 21},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 22},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 23},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 25},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 53},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 80},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 110},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 139},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 143},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 443},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 445},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 993},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 1433},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 3306},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 3389}]
+    nomatch:
+        # el mismo puerto muchas veces no es un escaneo de puertos
+        - [{log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 22},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 22},
+           {log.category: firewall, event.action: firewall_deny, source.ip: 203.0.113.5, destination.port: 22}]
+---
+title: Puerto de administración abierto a Internet
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0082
+description: |
+    El firewall dejó pasar desde una IP pública una conexión entrante a un servicio
+    que no debería estar expuesto (RDP, SMB, bases de datos...). Solo funciona si
+    el firewall registra también las conexiones permitidas.
+status: stable
+level: high
+tags:
+    - attack.initial_access
+    - attack.t1133
+logsource:
+    category: firewall
+detection:
+    selection:
+        event.action: firewall_allow
+        network.direction: inbound
+        source.ip_type: public
+        destination.port:
+            - 23
+            - 445
+            - 3389
+            - 5900
+            - 3306
+            - 5432
+            - 6379
+            - 9200
+            - 27017
+    condition: selection
+fields:
+    - destination.port
+tests:
+    match:
+        - {log.category: firewall, event.action: firewall_allow, network.direction: inbound, source.ip_type: public, destination.port: 3389}
+    nomatch:
+        - {log.category: firewall, event.action: firewall_allow, network.direction: inbound, source.ip_type: private, destination.port: 3389}
+        - {log.category: firewall, event.action: firewall_allow, network.direction: inbound, source.ip_type: public, destination.port: 443}

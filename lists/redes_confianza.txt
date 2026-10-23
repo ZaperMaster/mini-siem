@@ -1,0 +1,6 @@
+# Redes o IPs de confianza (una por línea). Se usan en las reglas con:
+#   source.ip|expand|cidr: '%redes_confianza%'
+# Los fallos de login desde aquí no cuentan para la fuerza bruta.
+# Ejemplos:
+# 192.168.1.10/32
+# 10.8.0.0/24

@@ -1,0 +1,151 @@
+# Configuración del Mini-SIEM. Las rutas relativas son relativas a este fichero.
+
+# Zona horaria para "time.hour" (logins fuera de horario) y para los syslog sin zona.
+# "local" o un nombre IANA como Europe/Madrid (en Windows requiere: pip install tzdata)
+timezone: local
+
+rules_dir: rules              # reglas Sigma (se recargan solas al guardarlas)
+lists_dir: lists              # listas para |expand: lists/ips_confianza.txt -> '%ips_confianza%'
+exceptions_dir: exceptions    # excepciones por regla, sin tocar la regla
+database: data/minisiem.db      # eventos y alertas (SQLite)
+alerts_file: data/alerts.jsonl  # una alerta JSON por línea
+store_events: true              # false = solo se guardan alertas
+dedup: 10m                      # no repetir la misma alerta (regla + campos clave) en este plazo
+
+# Panel web (también se puede lanzar aparte con: python -m minisiem web)
+web:
+  enabled: true
+  host: 127.0.0.1        # 0.0.0.0 para verlo desde otros equipos de la LAN
+  port: 8080
+  # password: cambia-esto  # obligatorio para editar si no es 127.0.0.1; el usuario
+  #                        # que pongas al entrar firma los comentarios
+  # public_url: http://192.168.1.10:8080   # para poner enlaces en las notificaciones
+
+# Retención: lo más antiguo se borra solo (con `run`, cada `every`).
+# Las alertas e incidentes ABIERTOS no se borran nunca. "never" = no borrar.
+# Ver qué borraría:  python -m minisiem purge --dry-run
+retention:
+  events: 30d
+  alerts: 180d          # alertas cerradas o falsos positivos
+  incidents: 365d       # incidentes cerrados (con sus alertas cerradas)
+  every: 1h
+
+# Inventario de equipos (criticidad, rol, IPs...). Ajusta el nivel de las alertas:
+assets_file: assets.yml
+assets:
+  level_adjust: {critical: 1, high: 0, medium: 0, low: -1}
+
+# Enriquecimiento de eventos antes de las reglas (se recarga solo al cambiar los ficheros)
+intel_dir: intel
+enrichment:
+  # GeoIP: una o varias bases .mmdb. Gratis y sin registro: DB-IP Lite
+  #   https://db-ip.com/db/lite.php  (dbip-country-lite-AAAA-MM.mmdb y dbip-asn-lite)
+  # o MaxMind GeoLite2 (requiere cuenta). Licencia DB-IP: CC BY 4.0.
+  # Actualízalas cada mes (salen el día 1) descargando de nuevo los mismos ficheros.
+  geoip:
+    - geoip/dbip-country-lite.mmdb
+    - geoip/dbip-asn-lite.mmdb
+
+  # Listas de IPs maliciosas. Sin `url` es un fichero tuyo (intel/<name>.txt);
+  # con `url` se descarga con `python -m minisiem intel-update` y, con `run`,
+  # cada `update_every`. Revisa las condiciones de uso de cada lista.
+  update_every: 24h
+  threat_feeds:
+    - name: lista_local
+    #- name: firehol_level1
+    #  url: https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset
+    #- name: feodo
+    #  url: https://feodotracker.abuse.ch/downloads/ipblocklist.txt
+    #- name: blocklist_de
+    #  url: https://lists.blocklist.de/lists/all.txt
+
+# Equipos silenciosos: alerta si un equipo deja de mandar logs (agente parado,
+# reenvío roto, equipo caído...). Umbral por equipo con silence_after en assets.yml.
+heartbeat:
+  after: 1h             # null = desactivado
+  monitor: inventory    # inventory (equipos de assets.yml) | all (todos los vistos)
+  level: medium         # se sube/baja con la criticidad del equipo
+
+# Respuesta: bloquear IPs públicas desde una alerta o un incidente (con confirmación).
+# En modo list el SIEM no toca ningún firewall: mantiene intel/bloqueadas.txt y la
+# sirve en /api/blocklist.txt para que tu router/firewall la descargue.
+response:
+  block_ip:
+    enabled: true
+    mode: list            # list | command
+    default_duration: 24h
+    max_duration: 30d
+    allow: []             # IPs o redes que nunca se bloquean (las privadas y las del inventario, nunca)
+    # list_token: cambia-esto   # el firewall descarga /api/blocklist.txt?token=cambia-esto
+    # mode: command             # además ejecuta (sin shell) tu comando con {ip} {seconds} {duration}:
+    # command: ["ssh", "root@router", "ipset add siem-bloqueo {ip} timeout {seconds}"]
+    # unblock_command: ["ssh", "root@router", "ipset del siem-bloqueo {ip}"]
+
+# Agrupación de alertas en incidentes: una alerta se une a un incidente abierto que
+# comparta alguna de estas entidades y haya tenido actividad en `window`.
+incidents:
+  group_by: [host.name, source.ip]
+  window: 1h
+  max_age: 24h          # un incidente no sigue creciendo más allá de esto
+  min_level: low        # alertas por debajo no crean incidentes
+
+# Notificaciones. Prueba los canales con:  python -m minisiem notify-test
+#   type:          telegram | ntfy | discord | slack | webhook | email
+#   min_level:     nivel mínimo (por defecto high)
+#   on:            incidents = al crearse un incidente y cuando sube de nivel (por defecto)
+#                  alerts    = cada alerta (más ruido)
+#   quiet_hours:   "23:00-07:30" -> en ese horario solo avisa de quiet_min_level (critical)
+#   max_per_hour:  límite de mensajes (por defecto 30)
+# Los secretos pueden venir de variables de entorno: ${TELEGRAM_TOKEN}
+notifications: []
+#  - type: telegram            # crea el bot con @BotFather; chat_id con @userinfobot
+#    bot_token: ${TELEGRAM_TOKEN}
+#    chat_id: "123456789"
+#    min_level: high
+#    quiet_hours: "23:30-07:30"
+#  - type: ntfy                # app ntfy en el móvil, suscrita al mismo tema
+#    url: https://ntfy.sh/mi-siem-tema-largo-y-secreto
+#    min_level: medium
+#  - type: discord
+#    url: https://discord.com/api/webhooks/...
+#  - type: email
+#    host: smtp.gmail.com      # con Gmail usa una "contraseña de aplicación"
+#    port: 587
+#    user: yo@gmail.com
+#    password: ${SMTP_PASSWORD}
+#    from: yo@gmail.com
+#    to: [yo@gmail.com]
+#    min_level: critical
+
+inputs:
+  # Linux:  /etc/rsyslog.d/90-siem.conf  ->  *.* @IP_DEL_SIEM:5514   (@@ = TCP)
+  # nginx:  access_log syslog:server=IP_DEL_SIEM:5514,tag=nginx combined;
+  # Windows: agents/forward-winevents.ps1 -Siem IP_DEL_SIEM
+  syslog:
+    host: 0.0.0.0
+    udp_port: 5514          # cómodo, pero sin garantías: lo que no cabe en la cola se pierde
+    tcp_port: 5514          # recomendado: el emisor espera si el SIEM va cargado
+    queue_size: 20000
+    # TLS (RFC 5425). Certificado autofirmado de ejemplo:
+    #   openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/siem.key -out tls/siem.crt
+    #           -days 825 -subj "/CN=siem" -addext "subjectAltName=IP:192.168.1.10"
+    # tls:
+    #   port: 6514
+    #   cert: tls/siem.crt
+    #   key: tls/siem.key
+    #   ca: tls/clientes-ca.crt   # opcional: exige certificado de cliente
+
+  # Ficheros locales que se siguen como `tail -F` (tipos: syslog, nginx, winjson)
+  files: []
+  #  - path: /var/log/auth.log
+  #    type: syslog
+  #  - path: /var/log/nginx/access.log
+  #    type: nginx
+  #    host: web01            # nginx no escribe el host en el log
+
+  # Event Log de Windows leído con wevtutil (Security requiere administrador)
+  windows: []
+  #  - channel: Security
+  #  - channel: System
+  #  - channel: Security
+  #    remote: PC-DESPACHO    # wevtutil /r: (necesita permisos en el remoto)

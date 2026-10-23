@@ -1,0 +1,2 @@
+# ids de reglas desactivadas (las gestiona el panel; también puedes editarlo)
+0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0062  # Login correcto desde un país no permitido

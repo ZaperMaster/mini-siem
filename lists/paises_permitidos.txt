@@ -1,0 +1,3 @@
+# Países desde los que es normal que entres (código ISO de 2 letras, uno por línea).
+# Lo usa la regla "Login correcto desde un país no permitido" (viene desactivada).
+# ES

@@ -1,0 +1,88 @@
+title: Fallo de autenticación
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0001
+name: auth_failure
+description: Login fallido en SSH (Linux) o en Windows (4625). Base para las correlaciones.
+status: stable
+level: low
+detection:
+    selection:
+        event.category: authentication
+        event.action: logon
+        event.outcome: failure
+    filter_confianza:
+        source.ip|expand|cidr: '%redes_confianza%'
+    condition: selection and not filter_confianza
+tests:
+    match:
+        - {event.category: authentication, event.action: logon, event.outcome: failure, source.ip: 203.0.113.9}
+    nomatch:
+        - {event.category: authentication, event.action: logon, event.outcome: success, source.ip: 203.0.113.9}
+        - {event.category: authentication, event.action: invalid_user, source.ip: 203.0.113.9}
+---
+title: Fuerza bruta - muchos fallos desde la misma IP
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0002
+status: stable
+level: high
+tags:
+    - attack.credential_access
+    - attack.t1110.001
+correlation:
+    type: event_count
+    rules:
+        - auth_failure
+    group-by:
+        - source.ip
+        - host.name
+    timespan: 5m
+    condition:
+        gte: 5
+tests:
+    match:
+        - - &fallo {event.category: authentication, event.action: logon, event.outcome: failure, source.ip: 203.0.113.9, host.name: srv}
+          - *fallo
+          - *fallo
+          - *fallo
+          - *fallo
+    nomatch:
+        - [*fallo, *fallo, *fallo, *fallo]
+        - - {<<: *fallo, "@timestamp": "2026-01-07T12:00:00Z"}
+          - {<<: *fallo, "@timestamp": "2026-01-07T12:02:00Z"}
+          - {<<: *fallo, "@timestamp": "2026-01-07T12:04:00Z"}
+          - {<<: *fallo, "@timestamp": "2026-01-07T12:06:00Z"}
+          - {<<: *fallo, "@timestamp": "2026-01-07T12:08:00Z"}
+---
+title: Password spraying - muchos usuarios distintos desde la misma IP
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0003
+status: stable
+level: high
+tags:
+    - attack.credential_access
+    - attack.t1110.003
+correlation:
+    type: value_count
+    rules:
+        - auth_failure
+    group-by:
+        - source.ip
+    timespan: 15m
+    condition:
+        field: user.name
+        gte: 4
+---
+title: Fuerza bruta contra una cuenta (desde cualquier origen)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0004
+status: stable
+level: medium
+tags:
+    - attack.credential_access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - auth_failure
+    group-by:
+        - user.name
+        - host.name
+    timespan: 10m
+    condition:
+        gte: 10

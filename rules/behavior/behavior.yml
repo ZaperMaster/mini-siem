@@ -1,0 +1,156 @@
+# Detección por comportamiento: estas correlaciones aprenden qué es normal en tu red.
+# first_seen no avisa durante su periodo de aprendizaje (learning); volume_spike
+# necesita `history` de datos antes de comparar.
+title: Login correcto (base para comportamiento)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a0
+name: login_ok
+level: informational
+detection:
+    selection:
+        event.category: authentication
+        event.action: logon
+        event.outcome: success
+    filter_cuentas_sistema:
+        user.name:
+            - SYSTEM
+            - ANONYMOUS LOGON
+            - LOCAL SERVICE
+            - NETWORK SERVICE
+            - DWM-*
+            - UMFD-*
+            - '*$'
+    condition: selection and not filter_cuentas_sistema
+tests:
+    match:
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana}
+    nomatch:
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: 'PC1$'}
+---
+title: Login desde un país nuevo para el usuario
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a1
+description: |
+    El usuario nunca había entrado desde ese país (tras 7 días aprendiendo).
+    Necesita GeoIP; los logins desde la LAN no tienen país y no cuentan.
+status: experimental
+level: high
+tags:
+    - attack.initial_access
+    - attack.t1078
+correlation:
+    type: first_seen
+    rules:
+        - login_ok
+    group-by:
+        - user.name
+    field: source.geo.country_iso_code
+    learning: 7d
+    generate: false
+tests:
+    match:
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.geo.country_iso_code: ES, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.geo.country_iso_code: KP, "@timestamp": "2026-01-10T10:00:00Z"}
+    nomatch:
+        # dentro del aprendizaje no avisa
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.geo.country_iso_code: ES, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.geo.country_iso_code: FR, "@timestamp": "2026-01-02T10:00:00Z"}
+        # país ya conocido
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.geo.country_iso_code: ES, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.geo.country_iso_code: ES, "@timestamp": "2026-01-10T10:00:00Z"}
+---
+title: Viaje imposible entre dos logins
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a2
+description: |
+    El mismo usuario entra desde dos sitios demasiado lejanos para el tiempo
+    transcurrido. Con coordenadas (base GeoIP de ciudades) usa la velocidad
+    (más de 900 km/h y 500 km); con la base de países, dos países distintos en
+    menos de 2 h. Las VPN dan falsos positivos: añade excepciones para ellas.
+status: experimental
+level: high
+tags:
+    - attack.initial_access
+    - attack.t1078
+correlation:
+    type: impossible_travel
+    rules:
+        - login_ok
+    group-by:
+        - user.name
+    timespan: 2h
+    max_speed: 900
+    min_distance: 500
+tests:
+    match:
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.ip: 81.33.0.1, source.geo.country_iso_code: ES, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.ip: 1.2.3.4, source.geo.country_iso_code: AU, "@timestamp": "2026-01-01T10:40:00Z"}
+        # con coordenadas: Madrid -> Nueva York en 1 h
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: bo, source.ip: 5.5.5.5, source.geo.location.lat: 40.4, source.geo.location.lon: -3.7, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: bo, source.ip: 6.6.6.6, source.geo.location.lat: 40.7, source.geo.location.lon: -74.0, "@timestamp": "2026-01-01T11:00:00Z"}
+    nomatch:
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.ip: 81.33.0.1, source.geo.country_iso_code: ES, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, source.ip: 1.2.3.4, source.geo.country_iso_code: AU, "@timestamp": "2026-01-02T10:00:00Z"}
+        # Madrid -> Barcelona en 1 h: 500 km es posible
+        - - {event.category: authentication, event.action: logon, event.outcome: success, user.name: bo, source.ip: 5.5.5.5, source.geo.location.lat: 40.4, source.geo.location.lon: -3.7, "@timestamp": "2026-01-01T10:00:00Z"}
+          - {event.category: authentication, event.action: logon, event.outcome: success, user.name: bo, source.ip: 6.6.6.6, source.geo.location.lat: 41.4, source.geo.location.lon: 2.2, "@timestamp": "2026-01-01T11:00:00Z"}
+---
+title: Fallo de autenticación (base para picos)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a3
+name: auth_failure_any
+level: informational
+detection:
+    selection:
+        event.category: authentication
+        event.outcome: failure
+    condition: selection
+---
+title: Pico de fallos de autenticación en un equipo
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a4
+description: |
+    La última hora tiene al menos el triple de fallos de login que la media de las
+    24 anteriores (y como mínimo 20). Detecta ataques lentos que no llegan a los
+    umbrales fijos de fuerza bruta pero se salen de lo normal de ese equipo.
+status: experimental
+level: medium
+tags:
+    - attack.credential_access
+    - attack.t1110
+correlation:
+    type: volume_spike
+    rules:
+        - auth_failure_any
+    group-by:
+        - host.name
+    timespan: 1h
+    history: 24h
+    factor: 3
+    min: 20
+---
+title: Proceso nunca visto en un equipo crítico
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a5
+name: proc_critico
+description: 'Base: creación de procesos en equipos con criticidad critical (assets.yml).'
+level: informational
+logsource:
+    category: process_creation
+detection:
+    selection:
+        host.criticality: critical
+    condition: selection
+---
+title: Ejecutable nuevo en un equipo crítico
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d00a6
+description: |
+    Un programa que nunca se había ejecutado en un equipo crítico (tras 14 días
+    aprendiendo). Requiere Sysmon o la auditoría 4688 en ese equipo.
+status: experimental
+level: medium
+tags:
+    - attack.execution
+    - attack.t1204
+correlation:
+    type: first_seen
+    rules:
+        - proc_critico
+    group-by:
+        - host.name
+    field: process.executable
+    learning: 14d

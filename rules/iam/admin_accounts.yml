@@ -1,0 +1,103 @@
+title: Cuenta de usuario creada
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0020
+name: user_created
+description: useradd en Linux o EventID 4720 en Windows.
+status: stable
+level: medium
+tags:
+    - attack.persistence
+    - attack.t1136.001
+detection:
+    selection:
+        event.action: user_created
+    condition: selection
+---
+title: Usuario añadido a un grupo de administradores
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0021
+name: added_to_admin_group
+status: stable
+level: high
+tags:
+    - attack.persistence
+    - attack.privilege_escalation
+    - attack.t1098
+detection:
+    selection:
+        event.action: group_member_added
+    admin_linux:
+        log.product: linux
+        group.name:
+            - sudo
+            - wheel
+            - admin
+            - root
+    admin_windows_nombre:
+        log.product: windows
+        group.name:
+            - Administrators
+            - Administradores
+            - Domain Admins
+            - Admins. del dominio
+            - Enterprise Admins
+            - Administradores de empresas
+            - Schema Admins
+    admin_windows_sid:
+        group.id:
+            - S-1-5-32-544      # BUILTIN\Administrators en cualquier idioma
+            - S-1-5-21-*-512    # Domain Admins
+            - S-1-5-21-*-519    # Enterprise Admins
+    condition: selection and 1 of admin_*
+tests:
+    match:
+        - {event.action: group_member_added, log.product: linux, group.name: sudo}
+        - {event.action: group_member_added, log.product: windows, group.name: Administradores}
+        - {event.action: group_member_added, log.product: windows, group.name: Admins, group.id: S-1-5-32-544}
+    nomatch:
+        - {event.action: group_member_added, log.product: linux, group.name: docker}
+        - {event.action: group_member_added, log.product: windows, group.name: Usuarios, group.id: S-1-5-32-545}
+---
+title: Usuario recién creado y convertido en administrador (Linux)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0022
+status: stable
+level: critical
+tags:
+    - attack.persistence
+    - attack.t1136.001
+    - attack.t1098
+correlation:
+    type: temporal
+    rules:
+        - user_created
+        - added_to_admin_group
+    group-by:
+        - host.name
+        - user.target.name
+    timespan: 30m
+    generate: true
+tests:
+    match:
+        - - {event.action: user_created, host.name: nas, user.target.name: eve, log.product: linux}
+          - {event.action: group_member_added, host.name: nas, user.target.name: eve, group.name: sudo, log.product: linux}
+    nomatch:
+        - - {event.action: user_created, host.name: nas, user.target.name: eve, log.product: linux}
+          - {event.action: group_member_added, host.name: nas, user.target.name: bob, group.name: sudo, log.product: linux}
+---
+title: Usuario recién creado y convertido en administrador (Windows)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0023
+description: En Windows el 4732 solo trae el SID del miembro, por eso se agrupa por SID.
+status: stable
+level: critical
+tags:
+    - attack.persistence
+    - attack.t1136.001
+    - attack.t1098
+correlation:
+    type: temporal
+    rules:
+        - user_created
+        - added_to_admin_group
+    group-by:
+        - host.name
+        - user.target.id
+    timespan: 30m
+    generate: true

@@ -1,0 +1,42 @@
+title: Registro de auditoría de Windows borrado
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0030
+status: stable
+level: high
+tags:
+    - attack.defense_evasion
+    - attack.t1070.001
+logsource:
+    product: windows
+detection:
+    selection:
+        EventID: 1102
+    condition: selection
+---
+title: Cuenta de Windows bloqueada
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0031
+status: stable
+level: medium
+tags:
+    - attack.credential_access
+    - attack.t1110
+logsource:
+    product: windows
+detection:
+    selection:
+        EventID: 4740
+    condition: selection
+---
+title: Servicio nuevo instalado en Windows
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0032
+status: experimental
+level: medium
+tags:
+    - attack.persistence
+    - attack.t1543.003
+logsource:
+    product: windows
+    service: system
+detection:
+    selection:
+        EventID: 7045
+    condition: selection

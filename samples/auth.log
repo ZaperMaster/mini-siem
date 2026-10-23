@@ -1,0 +1,19 @@
+Oct 21 09:02:11 srv01 sshd[1201]: Accepted publickey for alejandro from 192.168.1.20 port 51022 ssh2: ED25519 SHA256:abc
+Oct 21 09:05:40 srv01 sudo:  alejandro : TTY=pts/0 ; PWD=/home/alejandro ; USER=root ; COMMAND=/usr/bin/apt update
+Oct 21 14:00:01 srv01 sshd[2210]: Invalid user admin from 203.0.113.50 port 40110
+Oct 21 14:00:03 srv01 sshd[2210]: Failed password for invalid user admin from 203.0.113.50 port 40110 ssh2
+Oct 21 14:00:06 srv01 sshd[2212]: Failed password for root from 203.0.113.50 port 40112 ssh2
+Oct 21 14:00:09 srv01 sshd[2212]: message repeated 2 times: [ Failed password for root from 203.0.113.50 port 40112 ssh2]
+Oct 21 14:00:15 srv01 sshd[2214]: Failed password for root from 203.0.113.50 port 40118 ssh2
+Oct 21 14:10:00 srv01 sshd[2301]: Failed password for invalid user test from 198.51.100.7 port 50001 ssh2
+Oct 21 14:10:20 srv01 sshd[2302]: Failed password for invalid user oracle from 198.51.100.7 port 50002 ssh2
+Oct 21 14:10:40 srv01 sshd[2303]: Failed password for invalid user ubuntu from 198.51.100.7 port 50003 ssh2
+Oct 21 14:11:00 srv01 sshd[2304]: Failed password for invalid user postgres from 198.51.100.7 port 50004 ssh2
+Oct 21 16:30:00 srv01 sudo:     pepe : user NOT in sudoers ; TTY=pts/1 ; PWD=/home/pepe ; USER=root ; COMMAND=/bin/bash
+2026-10-22T03:12:44.120931+02:00 nas01 sshd[881]: Accepted password for alejandro from 192.168.1.35 port 60122 ssh2
+2026-10-22T03:15:02.004512+02:00 nas01 useradd[902]: new group: name=backup2, GID=1005
+2026-10-22T03:15:02.010223+02:00 nas01 useradd[902]: new user: name=backup2, UID=1005, GID=1005, home=/home/backup2, shell=/bin/bash, from=/dev/pts/0
+2026-10-22T03:15:30.551001+02:00 nas01 usermod[910]: add 'backup2' to group 'sudo'
+2026-10-22T03:15:30.551920+02:00 nas01 usermod[910]: add 'backup2' to shadow group 'sudo'
+2026-10-22T03:16:10.000001+02:00 nas01 sudo:  backup2 : TTY=pts/0 ; PWD=/home/backup2 ; USER=root ; COMMAND=/bin/bash
+2026-10-22T10:00:00.000000+02:00 nas01 CRON[1001]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)

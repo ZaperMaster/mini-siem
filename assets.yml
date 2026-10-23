@@ -1,0 +1,40 @@
+# Inventario de equipos. Enriquece los eventos (host.criticality, host.role,
+# host.owner...) y ajusta el nivel de las alertas según la criticidad:
+#   critical: +1 nivel   high: igual   medium: igual   low: -1 nivel
+# (configurable en config.yaml -> assets.level_adjust).
+#
+#   name:        nombre del equipo (tal y como llega en host.name)
+#   hosts:       otros nombres con los que aparece (admite comodines *)
+#   ips:         IPs o redes del equipo (marca source.asset.name si es el origen)
+#   criticality: low | medium | high | critical
+#   silence_after: avisar si no manda logs en este tiempo (15m, 2h...) o "never"
+#                (por defecto, heartbeat.after de config.yaml)
+#   role, owner, tags, description: libres
+
+- name: nas01
+  ips: [192.168.1.35]
+  criticality: critical
+  role: nas
+  owner: alejandro
+  tags: [backups, datos-personales]
+
+- name: srv01
+  criticality: high
+  role: servidor
+  owner: alejandro
+
+- name: web01
+  hosts: [web01, "web01.*"]
+  criticality: high
+  role: web
+  tags: [expuesto-a-internet]
+
+- name: PC-SALON
+  ips: [192.168.1.66]
+  criticality: medium
+  role: escritorio
+  silence_after: never     # se apaga por la noche
+
+# - name: pi4
+#   criticality: low
+#   role: domótica

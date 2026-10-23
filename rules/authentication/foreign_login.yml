@@ -1,0 +1,30 @@
+title: Login correcto desde un país no permitido
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0062
+description: |
+    Login con éxito desde una IP pública de un país que no está en
+    lists/paises_permitidos.txt. Necesita una base GeoIP (enrichment.geoip).
+    Viene DESACTIVADA: rellena la lista con tus países (ES, ...) y actívala
+    desde el panel.
+status: experimental
+level: high
+tags:
+    - attack.initial_access
+    - attack.t1078
+detection:
+    selection:
+        event.category: authentication
+        event.outcome: success
+        source.ip_type: public
+        source.geo.country_iso_code|exists: true
+    permitido:
+        source.geo.country_iso_code|expand: '%paises_permitidos%'
+    condition: selection and not permitido
+fields:
+    - source.geo.country_name
+    - source.as.organization.name
+tests:
+    match:
+        - {event.category: authentication, event.outcome: success, source.ip_type: public, source.geo.country_iso_code: KP}
+    nomatch:
+        - {event.category: authentication, event.outcome: success, source.ip_type: private}
+        - {event.category: authentication, event.outcome: success, source.ip_type: public}

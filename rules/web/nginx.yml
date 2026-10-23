@@ -1,0 +1,136 @@
+title: Ataque web en la URL (traversal, SQLi, XSS, RCE)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0050
+status: experimental
+level: high
+tags:
+    - attack.initial_access
+    - attack.t1190
+logsource:
+    product: nginx
+detection:
+    traversal:
+        url.decoded|contains:
+            - '../'
+            - '..\'
+            - /etc/passwd
+            - win.ini
+    sqli:
+        url.decoded|re|i: "(union\\s+(all\\s+)?select|'\\s*or\\s+'?1'?\\s*=\\s*'?1|sleep\\(\\d+\\)|information_schema)"
+    xss:
+        url.decoded|contains:
+            - '<script'
+            - 'javascript:'
+            - 'onerror='
+    rce:
+        url.decoded|contains:
+            - ';wget '
+            - ';curl '
+            - '${jndi:'
+            - '/bin/sh'
+            - cmd.exe
+    condition: 1 of them
+fields:
+    - url.original
+tests:
+    match:
+        - {log.product: nginx, url.decoded: "/index.php?page=../../etc/passwd"}
+        - {log.product: nginx, url.decoded: "/p?id=1' UNION SELECT a,b FROM users"}
+        - {log.product: nginx, url.decoded: "/?x=${jndi:ldap://x/a}"}
+    nomatch:
+        - {log.product: nginx, url.decoded: "/blog/union-de-hecho"}
+        - {log.product: linux, url.decoded: "../../etc/passwd"}
+---
+title: Escáner de vulnerabilidades (User-Agent)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0051
+status: stable
+level: medium
+tags:
+    - attack.reconnaissance
+    - attack.t1595.002
+logsource:
+    product: nginx
+detection:
+    selection:
+        user_agent.original|contains:
+            - sqlmap
+            - nikto
+            - nmap
+            - masscan
+            - zgrab
+            - nuclei
+            - gobuster
+            - dirbuster
+            - wpscan
+            - hydra
+    condition: selection
+---
+title: Fallo de login web (401/403 en rutas de autenticación)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0052
+name: web_auth_failure
+status: stable
+level: low
+logsource:
+    product: nginx
+detection:
+    selection:
+        http.response.status_code:
+            - 401
+            - 403
+    rutas_login:
+        url.path|contains:
+            - login
+            - wp-admin
+            - signin
+            - auth
+            - admin
+    basic_auth:
+        http.response.status_code: 401
+    condition: selection and (rutas_login or basic_auth)
+---
+title: Fuerza bruta contra login web
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0053
+status: stable
+level: high
+tags:
+    - attack.credential_access
+    - attack.t1110
+correlation:
+    type: event_count
+    rules:
+        - web_auth_failure
+    group-by:
+        - source.ip
+        - host.name
+    timespan: 5m
+    condition:
+        gte: 10
+---
+title: Reconocimiento web - muchos 404 desde una IP
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0054
+name: web_not_found
+status: stable
+level: informational
+logsource:
+    product: nginx
+detection:
+    selection:
+        http.response.status_code: 404
+    condition: selection
+---
+title: Enumeración de rutas web (muchas URLs 404 distintas)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0055
+status: stable
+level: medium
+tags:
+    - attack.reconnaissance
+    - attack.t1595.003
+correlation:
+    type: value_count
+    rules:
+        - web_not_found
+    group-by:
+        - source.ip
+    timespan: 2m
+    condition:
+        field: url.path
+        gte: 20

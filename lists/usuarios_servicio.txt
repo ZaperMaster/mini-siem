@@ -1,0 +1,2 @@
+# Cuentas de servicio que hacen login a cualquier hora (backups, monitorización...)
+# Úsalas en una excepción o regla con:  user.name|expand: '%usuarios_servicio%'

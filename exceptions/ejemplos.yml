@@ -1,0 +1,19 @@
+# Excepciones: hacen que un evento NO cuente para una regla, sin tocar la regla.
+#   rule:    id, name o title de la regla (o una lista; "*" = todas)
+#   match:   misma sintaxis que una búsqueda Sigma (modificadores y |expand incluidos)
+#   reason:  por qué existe (se muestra en el panel)
+#   expires: opcional, AAAA-MM-DD; a partir de ese día deja de aplicarse
+#
+# En reglas de correlación, `match` se compara con el último evento y los campos
+# del group-by.
+
+- rule: Login exitoso fuera de horario
+  reason: Cuentas de servicio que entran de madrugada
+  match:
+      user.name|expand: '%usuarios_servicio%'
+
+# - rule: Escáner de vulnerabilidades (User-Agent)
+#   reason: Escaneo semanal con nuclei desde mi portátil
+#   match:
+#       source.ip: 192.168.1.20
+#   expires: 2026-12-31

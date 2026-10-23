@@ -1,0 +1,49 @@
+title: Login exitoso fuera de horario
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0010
+description: |
+    Inicio de sesión correcto de madrugada, por la noche o en fin de semana.
+    Ajusta las horas a tu rutina. time.hour / time.weekday se calculan en la
+    zona horaria de config.yaml (time.weekday: 1=lunes ... 7=domingo).
+status: stable
+level: medium
+tags:
+    - attack.initial_access
+    - attack.t1078
+detection:
+    selection:
+        event.category: authentication
+        event.action: logon
+        event.outcome: success
+    horario_madrugada:
+        time.hour|lt: 7
+    horario_noche:
+        time.hour|gte: 23
+    horario_finde:
+        time.weekday|gte: 6
+    # En Windows solo interesan logons interactivos (2), RDP (10) y con caché (11)
+    windows:
+        log.product: windows
+    windows_interactivo:
+        LogonType:
+            - 2
+            - 10
+            - 11
+    filter_cuentas_sistema:
+        user.name:
+            - SYSTEM
+            - ANONYMOUS LOGON
+            - LOCAL SERVICE
+            - NETWORK SERVICE
+            - DWM-*
+            - UMFD-*
+            - '*$'
+    condition: selection and 1 of horario_* and (not windows or windows_interactivo) and not filter_cuentas_sistema
+tests:
+    match:
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, time.hour: 3, time.weekday: 3}
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, time.hour: 12, time.weekday: 7}
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, time.hour: 2, time.weekday: 2, log.product: windows, LogonType: 10}
+    nomatch:
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, time.hour: 12, time.weekday: 3}
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: SYSTEM, time.hour: 3, time.weekday: 3, log.product: windows, LogonType: 2}
+        - {event.category: authentication, event.action: logon, event.outcome: success, user.name: ana, time.hour: 3, time.weekday: 3, log.product: windows, LogonType: 3}

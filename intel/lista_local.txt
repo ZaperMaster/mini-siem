@@ -1,0 +1,4 @@
+# Tu propia lista de IPs o redes maliciosas (una por línea, # o ; para comentarios).
+# Cualquier evento desde aquí lleva threat.matched: true y threat.feeds: [lista_local]
+# 203.0.113.66
+# 198.51.100.0/24   ; escáner que me molesta

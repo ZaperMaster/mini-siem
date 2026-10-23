@@ -1,0 +1,47 @@
+title: Consulta DNS a un dominio en lista de amenazas
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0090
+description: |
+    Un equipo resolvió un dominio que está en una lista de amenazas (o un subdominio
+    suyo). Sirve con Pi-hole/dnsmasq, BIND o Sysmon (EventID 22).
+status: stable
+level: high
+tags:
+    - attack.command_and_control
+    - attack.t1071.004
+detection:
+    selection:
+        event.category: dns
+        threat.matched: true
+        threat.indicator.type: domain
+    condition: selection
+fields:
+    - dns.question.name
+tests:
+    match:
+        - {event.category: dns, threat.matched: true, threat.indicator.type: domain, dns.question.name: c2.malo.example}
+    nomatch:
+        - {event.category: dns, dns.question.name: google.com}
+---
+title: Nombre DNS anormalmente largo (posible túnel DNS)
+id: 0b6a1d52-6a3e-4f0c-9e1a-1f6c2d7d0091
+description: |
+    Subdominios de más de 50 caracteres seguidos suelen ser datos codificados
+    (exfiltración o túneles DNS). Algunos servicios legítimos (CDN, antivirus)
+    también los usan: añade excepciones con los dominios que veas normales.
+status: experimental
+level: low
+tags:
+    - attack.exfiltration
+    - attack.t1048.003
+detection:
+    selection:
+        event.category: dns
+        dns.question.name|re: '(^|\.)[a-z0-9_-]{50,}\.'
+    condition: selection
+fields:
+    - dns.question.name
+tests:
+    match:
+        - {event.category: dns, dns.question.name: 'mzxw6ytboi2dsnrsgaztgnbvgy3tqojqgezdgnbvgy3tqojqgez.tunel.example'}
+    nomatch:
+        - {event.category: dns, dns.question.name: 'www.google.com'}

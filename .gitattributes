@@ -1,0 +1,4 @@
+# Finales de línea fijos en el repositorio, sin depender de core.autocrlf
+* text=auto eol=lf
+# los scripts de PowerShell se editan y ejecutan en Windows
+*.ps1 text eol=crlf
