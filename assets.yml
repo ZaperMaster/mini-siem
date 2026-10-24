@@ -11,30 +11,22 @@
 #                (por defecto, heartbeat.after de config.yaml)
 #   role, owner, tags, description: libres
 
+- name: PC-PRINCIPAL
+  criticality: high
+  role: PC principal (aquí corre el SIEM)
+  owner: Usuario 1
+  silence_after: never
+- name: PC-SALON
+  hosts:
+  - pc01.salon
+  ips:
+  - 192.168.1.11
+  criticality: medium
+  role: PC de uso diario
+  owner: Usuario 2
 - name: nas01
-  ips: [192.168.1.35]
+  ips:
+  - 192.168.1.10
   criticality: critical
   role: nas
-  owner: alejandro
-  tags: [backups, datos-personales]
-
-- name: srv01
-  criticality: high
-  role: servidor
-  owner: alejandro
-
-- name: web01
-  hosts: [web01, "web01.*"]
-  criticality: high
-  role: web
-  tags: [expuesto-a-internet]
-
-- name: PC-SALON
-  ips: [192.168.1.66]
-  criticality: medium
-  role: escritorio
-  silence_after: never     # se apaga por la noche
-
-# - name: pi4
-#   criticality: low
-#   role: domótica
+  owner: Usuario 1

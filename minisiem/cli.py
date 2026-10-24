@@ -229,6 +229,15 @@ async def _expire_blocks(responder, every: float = 60):
             log.exception("error quitando bloqueos caducados")
 
 
+def cmd_reset_data(args, cfg):
+    from .dataops import reset_data
+    if not args.yes:
+        sys.exit("borra eventos, alertas, incidentes, comentarios y bloqueos (no las reglas ni la"
+                 " configuración). Para confirmar: python -m minisiem reset-data --yes")
+    counts = reset_data(cfg["database"])
+    print("borrado: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
+
+
 def cmd_intel_update(args, cfg):
     from .enrich import feeds_from_config, update_feeds
     feeds = [f for f in feeds_from_config(cfg) if f.url]
@@ -285,6 +294,8 @@ def cmd_run(args, cfg):
     pipeline = Pipeline(engine, store, enrich=_wire_enrichment(engine, enrichment))
     queue = IngestQueue(pipeline, int((cfg["inputs"].get("syslog") or {}).get("queue_size", 20000)))
     responder = _responder(cfg, enrichment)
+    from .dataops import Importer
+    importer = Importer(cfg, manager, enrichment, queue)
     heartbeat = _heartbeat(cfg)
     if heartbeat:
         def on_event(ev):
@@ -299,10 +310,14 @@ def cmd_run(args, cfg):
         start_in_background(cfg["database"], web.get("host", "127.0.0.1"), web.get("port", 8080),
                             web.get("password"), manager, cfg["tz"], cfg["dedup_seconds"],
                             {"enrichment": enrichment, "retention": retention, "heartbeat": heartbeat,
-                             "ingest": queue, "responder": responder})
+                             "ingest": queue, "responder": responder, "importer": importer,
+                             "assets_file": cfg["assets_file"]})
 
     async def main():
         queue.q = asyncio.Queue(queue.maxsize)  # la cola debe crearse dentro del bucle
+        importer.loop = asyncio.get_running_loop()   # las subidas del panel entran por la cola
+        if not cfg["inputs"].get("syslog"):
+            asyncio.ensure_future(queue.consume())
         tasks = [periodic_flush(store), manager.watch(engine), _enrichment_tasks(cfg, enrichment),
                  _retention_task(cfg["database"], retention)]
         if responder:
@@ -358,14 +373,8 @@ def cmd_replay(args, cfg):
 
 
 def _guess_kind(path: str, text: str) -> str:
-    head = text.lstrip()[:200]
-    if head.startswith("<"):
-        return "winxml" if "<Event" in head else "syslog"
-    if head.startswith("{"):
-        return "winjson"
-    if "nginx" in Path(path).name or "access" in Path(path).name:
-        return "nginx"
-    return "syslog"
+    from .dataops import guess_kind
+    return guess_kind(path, text)
 
 
 def cmd_alerts(args, cfg):
@@ -382,7 +391,9 @@ def cmd_web(args, cfg):
     server = make_server(cfg["database"], host, port, web.get("password"),
                          RuleManager.from_config(cfg), cfg["tz"], cfg["dedup_seconds"],
                          {"enrichment": (enr := _enrichment(cfg)), "retention": _retention(cfg),
-                          "responder": _responder(cfg, enr)})
+                          "responder": _responder(cfg, enr), "assets_file": cfg["assets_file"],
+                          "importer": __import__("minisiem.dataops", fromlist=["Importer"]).Importer(
+                              cfg, RuleManager.from_config(cfg), enr)})
     print(f"Panel en http://{host}:{port}  (Ctrl+C para salir)")
     try:
         server.serve_forever()
@@ -482,6 +493,8 @@ def main(argv=None):
     sub.add_parser("rules", help="valida y lista las reglas y pasa sus tests")
     sub.add_parser("notify-test", help="envía un mensaje de prueba a cada canal de notificación")
     sub.add_parser("intel-update", help="descarga las listas de amenazas configuradas")
+    rd = sub.add_parser("reset-data", help="borra todos los eventos, alertas e incidentes (empezar de cero)")
+    rd.add_argument("--yes", action="store_true", help="confirmar")
     si = sub.add_parser("sigma-import", help="importa reglas de SigmaHQ (carpeta, zip, URL o 'latest')")
     si.add_argument("source", help="carpeta del repo, sigma_core.zip, una URL o 'latest'")
     si.add_argument("--status", default="stable,test", help="estados a importar (por defecto stable,test)")
@@ -509,4 +522,5 @@ def main(argv=None):
     cfg = load_config(config)
     {"run": cmd_run, "replay": cmd_replay, "alerts": cmd_alerts, "rules": cmd_rules,
      "test-rule": cmd_test_rule, "web": cmd_web, "notify-test": cmd_notify_test,
-     "intel-update": cmd_intel_update, "purge": cmd_purge, "sigma-import": cmd_sigma_import}[args.cmd](args, cfg)
+     "intel-update": cmd_intel_update, "purge": cmd_purge, "sigma-import": cmd_sigma_import,
+     "reset-data": cmd_reset_data}[args.cmd](args, cfg)

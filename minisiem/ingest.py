@@ -75,7 +75,7 @@ class IngestQueue:
         self.pipeline = pipeline
         self.q: asyncio.Queue = asyncio.Queue(maxsize)
         self.maxsize = maxsize
-        self.stats = {"received": {"udp": 0, "tcp": 0, "tls": 0}, "dropped": 0,
+        self.stats = {"received": {"udp": 0, "tcp": 0, "tls": 0, "import": 0}, "dropped": 0,
                       "processed": 0, "max_depth": 0, "connections": 0, "rejected_frames": 0}
         self.senders: dict[str, float] = {}
 

@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 MAX_LIMIT = 500
 MAX_BODY = 1_000_000
+MAX_UPLOAD = 50_000_000
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
@@ -385,6 +386,7 @@ def _like(text: str) -> str:
 def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_only: bool = True,
                  writable: bool = True):
     responder = dash.context.get("responder")
+    importer = dash.context.get("importer")
     class Handler(BaseHTTPRequestHandler):
         server_version = "MiniSIEM"
 
@@ -418,6 +420,21 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                     return False
                 return hmac.compare_digest(pw.encode(), password.encode())
             return False
+
+        def _data_action(self, what: str, body: dict) -> dict:
+            from .dataops import inventory_save, reset_data
+            enrichment = dash.context.get("enrichment")
+            if what == "inventory":
+                n = inventory_save(dash.context["assets_file"], body.get("items"))
+                if enrichment is not None:
+                    enrichment.reload_if_changed()
+                return {"ok": True, "items": n}
+            if str(body.get("confirm", "")).strip() != "BORRAR":
+                raise ValueError('para confirmar, escribe BORRAR')
+            counts = reset_data(dash.db_path)
+            if responder is not None:
+                responder.write_list()
+            return {"ok": True, "deleted": counts}
 
         def _response(self, action: str, body: dict) -> dict:
             from .response import ResponseError
@@ -492,18 +509,31 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = -1
-            if length < 0 or length > MAX_BODY:
+            is_upload = urlparse(self.path).path == "/api/import"
+            if length < 0 or length > (MAX_UPLOAD if is_upload else MAX_BODY):
                 self.close_connection = True
                 return self._json({"error": "petición demasiado grande o mal formada"}, 413)
             raw = self.rfile.read(length) if length else b""
             if not self._gate():
                 return
-            # CSRF: solo JSON (fuerza preflight CORS) y, si hay Origin, del mismo sitio
-            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
-                return self._json({"error": "se espera application/json"}, 415)
             origin = self.headers.get("Origin")
             if origin and urlparse(origin).netloc != self.headers.get("Host"):
                 return self._json({"error": "origen no permitido"}, 403)
+            if is_upload:
+                # no es JSON: la cabecera propia obliga al navegador a pedir permiso (preflight
+                # CORS), así que una web ajena no puede enviar ficheros aquí
+                if self.headers.get("X-MiniSIEM-Upload") != "1":
+                    return self._json({"error": "falta la cabecera X-MiniSIEM-Upload"}, 403)
+                if not writable:
+                    return self._json({"error": "panel en modo solo lectura: configura web.password"}, 403)
+                if importer is None:
+                    return self._json({"error": "importación no disponible"}, 404)
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                text = raw.decode("utf-8-sig", "replace")
+                return self._guard(importer.run, q.get("name", "subido.log"), text, q.get("kind"), q.get("host"))
+            # CSRF: solo JSON (fuerza preflight CORS) y, si hay Origin, del mismo sitio
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json({"error": "se espera application/json"}, 415)
             try:
                 body = json.loads(raw or b"{}")
             except ValueError:
@@ -514,6 +544,10 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
             actions = {"validate", "backtest", "save", "delete", "toggle"}
             if rules_api is not None and len(parts) == 3 and parts[:2] == ["api", "rules"]                     and parts[2] in actions:
                 return self._guard(getattr(rules_api, parts[2]), body)
+            if parts in (["api", "inventory"], ["api", "data", "reset"]):
+                if not writable:
+                    return self._json({"error": "panel en modo solo lectura: configura web.password"}, 403)
+                return self._guard(self._data_action, parts[1], body)
             if len(parts) == 3 and parts[:2] == ["api", "response"] and parts[2] in ("check", "block", "unblock"):
                 if responder is None:
                     return self._json({"error": "respuesta no configurada"}, 404)
@@ -583,6 +617,9 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                         return self._json({"error": "respuesta no configurada"}, 404)
                     responder.expire()
                     return self._send(200, responder.list_text().encode(), "text/plain; charset=utf-8")
+                if route == "inventory" and dash.context.get("assets_file"):
+                    from .dataops import inventory_read
+                    return self._guard(inventory_read, dash.context["assets_file"])
                 if route == "me":
                     return self._json({"writable": writable, "author": self._author()})
                 if route == "rules" and rules_api is not None:

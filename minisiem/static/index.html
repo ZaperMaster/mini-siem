@@ -274,6 +274,17 @@ details.help ul { margin: 6px 0; padding-left: 18px; columns: 2; column-gap: 24p
 label.field { display: grid; gap: 4px; font-size: 13px; margin: 10px 0; color: var(--text-secondary); }
 label.field textarea, label.field input, label.field select { font: inherit; color: var(--text-primary); }
 label.field textarea { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+
+/* ---------- datos ---------- */
+.data-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .data-layout { grid-template-columns: minmax(0, 1fr); } }
+.data-layout .card { margin-bottom: 12px; }
+#d-paste { width: 100%; min-height: 90px; font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--text-primary);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; resize: vertical; }
+#d-inv input, #d-inv select { width: 100%; min-width: 90px; font-size: 13px; padding: 4px 6px; }
+#d-inv td { padding: 4px; }
+pre[data-copied]::after { content: "  ✓ copiado"; color: var(--accent); }
+.danger-zone { border-color: var(--critical); }
 </style>
 </head>
 <body>
@@ -285,6 +296,7 @@ label.field textarea { background: var(--surface-2); border: 1px solid var(--bor
       <button data-view="incidents">Incidentes</button>
       <button data-view="assets">Equipos</button>
       <button data-view="coverage">Cobertura</button>
+      <button data-view="data">Datos</button>
       <button data-view="rules">Reglas</button>
     </nav>
     <span class="range" id="range"></span>
@@ -434,6 +446,55 @@ label.field textarea { background: var(--surface-2); border: 1px solid var(--bor
       <div class="cov-wrap"><div id="c-matrix"></div></div>
       <p class="muted small">Según las etiquetas attack.* de tus reglas. Una técnica sin color solo la cubren reglas desactivadas; las que no aparecen no las cubre ninguna regla.</p>
     </section>
+  </div>
+
+  <div id="view-data" hidden>
+    <div class="data-layout">
+      <div>
+        <section class="card">
+          <h2>Importar logs</h2>
+          <p class="muted small">Sube ficheros de log (auth.log, access.log de nginx, XML o JSON de eventos de Windows) o pega líneas. Pasan por las reglas como si llegaran en directo.</p>
+          <div class="filters">
+            <input type="file" id="d-files" multiple>
+            <select id="d-kind" aria-label="Tipo">
+              <option value="auto">Tipo: detectar</option>
+              <option value="syslog">syslog (Linux)</option>
+              <option value="nginx">nginx access.log</option>
+              <option value="winxml">Windows XML</option>
+              <option value="winjson">Windows JSON</option>
+            </select>
+            <input id="d-host" placeholder="Equipo (si el log no lo trae, p. ej. nginx)">
+          </div>
+          <textarea id="d-paste" spellcheck="false" placeholder="…o pega aquí líneas de log"></textarea>
+          <div class="statusbar" style="margin-top:8px"><button id="d-import" class="primary">Importar</button></div>
+          <div id="d-import-out" class="results"></div>
+        </section>
+        <section class="card">
+          <h2>Inventario de equipos</h2>
+          <p class="muted small">Tus equipos reales: la criticidad sube o baja el nivel de sus alertas, las IPs identifican el origen y "Avisar si calla" activa la alerta de equipo silencioso.</p>
+          <div class="tablewrap"><table id="d-inv"></table></div>
+          <div class="statusbar" style="margin-top:8px">
+            <button id="d-inv-add">+ Añadir equipo</button>
+            <button id="d-inv-save" class="primary">Guardar inventario</button>
+            <span class="muted small" id="d-inv-state"></span>
+          </div>
+          <div id="d-inv-out"></div>
+        </section>
+      </div>
+      <div>
+        <section class="card">
+          <h2>Conectar tus equipos</h2>
+          <div id="d-connect"></div>
+        </section>
+        <section class="card danger-zone">
+          <h2>Empezar de cero</h2>
+          <p class="muted small">Borra todos los eventos, alertas, incidentes, comentarios y bloqueos (por ejemplo, los datos de prueba). Las reglas, listas, excepciones, inventario y configuración no se tocan.</p>
+          <label class="field">Para confirmar, escribe BORRAR <input id="d-reset-confirm" autocomplete="off" spellcheck="false"></label>
+          <button id="d-reset" class="danger">Borrar todos los datos</button>
+          <div id="d-reset-out"></div>
+        </section>
+      </div>
+    </div>
   </div>
 
   <div id="view-rules" hidden>
@@ -1119,6 +1180,7 @@ function showView(view) {
   $("#view-incidents").hidden = view !== "incidents";
   $("#view-assets").hidden = view !== "assets";
   $("#view-coverage").hidden = view !== "coverage";
+  $("#view-data").hidden = view !== "data";
   $("#view-rules").hidden = view !== "rules";
   if (view === "rules" && !R.catalog) {
     loadCatalog().catch((e) => $("#r-status").replaceChildren(el("div", { class: "banner" }, e.message)));
@@ -1126,6 +1188,7 @@ function showView(view) {
   if (view === "incidents") loadIncidents().catch(showError);
   if (view === "assets") { loadAssets().catch(showError); loadBlocks().catch(showError); }
   if (view === "coverage") loadCoverage().catch(showError);
+  if (view === "data") loadData().catch(showError);
   if (view === "panel" && lastStats) renderChart(lastStats.hourly);
   setHash(VIEW_HASH[view] || location.pathname);
 }
@@ -1149,7 +1212,11 @@ $("#code").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveFile(); }
 });
 addEventListener("beforeunload", (e) => { if ((R.key !== null || R.isNew) && dirty()) e.preventDefault(); });
-const VIEW_HASH = { rules: "#reglas", incidents: "#incidentes", assets: "#equipos", coverage: "#cobertura" };
+const VIEW_HASH = { rules: "#reglas", incidents: "#incidentes", assets: "#equipos", coverage: "#cobertura", data: "#datos" };
+$("#d-import").addEventListener("click", runImport);
+$("#d-inv-add").addEventListener("click", () => { $("#d-inv tbody").append(invRow({})); $("#d-inv-state").textContent = "sin guardar"; });
+$("#d-inv-save").addEventListener("click", saveInventory);
+$("#d-reset").addEventListener("click", resetData);
 let cDebounce;
 $("#c-filter").addEventListener("input", () => { clearTimeout(cDebounce); cDebounce = setTimeout(() => loadCoverage().catch(showError), 250); });
 $("#f-since").addEventListener("change", () => loadList().catch(showError));
@@ -1168,7 +1235,7 @@ $("#i-q").addEventListener("input", () => { clearTimeout(iDebounce); iDebounce =
 $("#i-more").addEventListener("click", () => { INC.offset = INC.items.length; loadIncidents(false).catch(showError); });
 $("#detail").addEventListener("close", () => {
   INC.current = null;
-  const view = ["panel", "incidents", "assets", "coverage", "rules"].find((v) => !$("#view-" + v).hidden);
+  const view = ["panel", "incidents", "assets", "coverage", "data", "rules"].find((v) => !$("#view-" + v).hidden);
   setHash(VIEW_HASH[view] || location.pathname);
 });
 addEventListener("hashchange", () => { if (!hashLock) route(); });
@@ -1405,6 +1472,7 @@ function route() {
   else if (h === "#incidentes") showView("incidents");
   else if (h === "#equipos") showView("assets");
   else if (h === "#cobertura") showView("coverage");
+  else if (h === "#datos") showView("data");
   else if (h === "#reglas") showView("rules");
   else showView("panel");
 }
@@ -1602,6 +1670,135 @@ async function loadBlocks() {
       `Modo ${r.mode === "list" ? "lista" : "comando"} · duración por defecto ${r.default_duration} · `,
       el("a", { href: "/api/blocklist.txt", target: "_blank" }, "blocklist.txt")),
     el("ul", { class: "rank" }, ...(rows.length ? rows : [el("li", { class: "empty" }, "Ninguna IP bloqueada")])));
+}
+
+/* ================= tus datos: importar, inventario, empezar de cero ================= */
+async function uploadText(name, body, kind, host) {
+  const p = new URLSearchParams({ name });
+  if (kind) p.set("kind", kind);
+  if (host) p.set("host", host);
+  const r = await fetch(`/api/import?${p}`, { method: "POST", body,
+    headers: { "Content-Type": "application/octet-stream", "X-MiniSIEM-Upload": "1" } });
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+function importResult(name, r) {
+  return r.live
+    ? `${name}: ${fmtNum(r.lines)} líneas (${r.kind}) enviadas al SIEM en marcha; las alertas aparecerán en unos segundos.`
+    : `${name}: ${fmtNum(r.events)} eventos (${r.kind}), ${fmtNum(r.alerts)} alertas.`;
+}
+
+async function runImport() {
+  const files = [...$("#d-files").files];
+  const pasted = $("#d-paste").value;
+  const kind = $("#d-kind").value, host = $("#d-host").value.trim();
+  const out = $("#d-import-out");
+  if (!files.length && !pasted.trim()) { out.replaceChildren(el("div", { class: "banner" }, "Elige un fichero o pega líneas de log.")); return; }
+  const btn = $("#d-import"); btn.disabled = true;
+  const lines = [];
+  try {
+    for (const f of files) {
+      if (f.size > 50e6) { lines.push(el("div", { class: "check bad" }, el("span", { class: "icon" }, "✕"), `${f.name}: más de 50 MB`)); continue; }
+      try { lines.push(checkRow(true, importResult(f.name, await uploadText(f.name, await f.arrayBuffer(), kind, host)))); }
+      catch (e) { lines.push(checkRow(false, f.name, e.message)); }
+      out.replaceChildren(...lines);
+    }
+    if (pasted.trim()) {
+      try { lines.push(checkRow(true, importResult("texto pegado", await uploadText("pegado.log", pasted, kind, host)))); $("#d-paste").value = ""; }
+      catch (e) { lines.push(checkRow(false, "texto pegado", e.message)); }
+    }
+    out.replaceChildren(...lines);
+    $("#d-files").value = "";
+    loadStats().catch(() => {}); loadHosts().catch(() => {});
+  } finally { btn.disabled = false; }
+}
+
+/* --- inventario --- */
+const INV_COLS = [["name", "Nombre (host.name)", "nas01"], ["ips", "IPs", "192.168.1.10"], ["criticality", "Criticidad"],
+  ["role", "Rol", "servidor"], ["owner", "Responsable", ""], ["silence_after", "Avisar si calla", "1h / never"],
+  ["hosts", "Otros nombres", "nas01.casa"], ["tags", "Etiquetas", "backups"]];
+let INV = { items: [], criticality: ["low", "medium", "high", "critical"] };
+
+async function loadInventory() {
+  INV = await api("/api/inventory");
+  renderInventory();
+}
+
+function invRow(item) {
+  const tr = el("tr", { style: "cursor:default" });
+  for (const [k, , ph] of INV_COLS) {
+    let input;
+    if (k === "criticality") {
+      input = el("select", { "data-k": k }, ...INV.criticality.map((c) => el("option", { value: c }, CRIT_ES[c] || c)));
+      input.value = item[k] || "medium";
+    } else {
+      input = el("input", { "data-k": k, placeholder: ph || "", spellcheck: "false" });
+      const v = item[k];
+      input.value = Array.isArray(v) ? v.join(", ") : (v ?? "");
+    }
+    input.addEventListener("input", () => { $("#d-inv-state").textContent = "sin guardar"; });
+    tr.append(el("td", {}, input));
+  }
+  tr.append(el("td", {}, el("button", { class: "linklike", title: "Quitar equipo", onclick: () => { tr.remove(); $("#d-inv-state").textContent = "sin guardar"; } }, "quitar")));
+  return tr;
+}
+
+function renderInventory() {
+  $("#d-inv").replaceChildren(
+    el("thead", {}, el("tr", {}, ...INV_COLS.map(([, h]) => el("th", {}, h)), el("th", {}, ""))),
+    el("tbody", {}, ...(INV.items.length ? INV.items : [{}]).map(invRow)));
+  $("#d-inv-state").textContent = "";
+}
+
+function inventoryFromTable() {
+  return [...$("#d-inv tbody").rows].map((tr) => {
+    const o = {};
+    tr.querySelectorAll("[data-k]").forEach((i) => { o[i.dataset.k] = i.value; });
+    return o;
+  }).filter((o) => Object.entries(o).some(([k, v]) => k !== "criticality" && v.trim()));  // sin nombre: avisa el servidor
+}
+
+async function saveInventory() {
+  const out = $("#d-inv-out");
+  try {
+    const r = await post("/api/inventory", { items: inventoryFromTable() });
+    out.replaceChildren(el("div", { class: "banner info" }, `Inventario guardado: ${r.items} equipo(s). Se aplica a los eventos nuevos al momento.`));
+    await loadInventory();
+  } catch (e) { out.replaceChildren(el("div", { class: "banner" }, "No se guardó: ", el("span", { class: "errline" }, e.message))); }
+}
+
+/* --- empezar de cero --- */
+async function resetData() {
+  const out = $("#d-reset-out");
+  try {
+    const r = await post("/api/data/reset", { confirm: $("#d-reset-confirm").value.trim() });
+    const d = r.deleted;
+    out.replaceChildren(el("div", { class: "banner info" },
+      `Borrado: ${fmtNum(d.events || 0)} eventos, ${fmtNum(d.alerts || 0)} alertas, ${fmtNum(d.incidents || 0)} incidentes. Reglas y configuración intactas.`));
+    $("#d-reset-confirm").value = "";
+    RESP = null;
+    refresh();
+  } catch (e) { out.replaceChildren(el("div", { class: "banner" }, e.message)); }
+}
+
+function renderConnect() {
+  const ip = location.hostname === "localhost" || location.hostname === "127.0.0.1" ? "IP-DE-ESTE-PC" : location.hostname;
+  const snip = (title, text) => el("div", {}, el("div", { class: "ev-title" }, title),
+    el("pre", { title: "Clic para copiar", style: "cursor:copy", onclick: (e) => navigator.clipboard?.writeText(text).then(() => {
+      e.target.dataset.copied = "1"; setTimeout(() => delete e.target.dataset.copied, 900); }) }, text));
+  $("#d-connect").replaceChildren(
+    el("p", { class: "muted small" }, "Con el SIEM en marcha (python -m minisiem run) los equipos mandan sus logs solos. Haz clic en un bloque para copiarlo."),
+    snip("Este PC (Windows): añade en config.yaml", "inputs:\n  windows:\n    - channel: Security\n    - channel: System\n    - channel: Microsoft-Windows-Windows Defender/Operational\n    - channel: Microsoft-Windows-PowerShell/Operational"),
+    snip("Otros PC con Windows (PowerShell como administrador)", `powershell -ExecutionPolicy Bypass -File forward-winevents.ps1 -Siem ${ip}`),
+    snip("Linux (rsyslog): /etc/rsyslog.d/90-siem.conf", `*.* @@${ip}:5514`),
+    snip("nginx: dentro de server { }", `access_log syslog:server=${ip}:5514,tag=nginx combined;`));
+}
+
+async function loadData() {
+  renderConnect();
+  await loadInventory();
 }
 
 refresh();

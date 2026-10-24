@@ -144,8 +144,14 @@ inputs:
   #    host: web01            # nginx no escribe el host en el log
 
   # Event Log de Windows leído con wevtutil (Security requiere administrador)
-  windows: []
-  #  - channel: Security
-  #  - channel: System
+  # Este PC: Security necesita arrancar el SIEM en una consola de administrador
+  # (sin permisos, ese canal se omite con un aviso y los demás siguen funcionando).
+  # Empieza por los eventos nuevos desde el primer arranque; para traer el histórico,
+  # exporta con wevtutil y súbelo en el panel (Datos -> Importar logs).
+  windows:
+    - channel: Security
+    - channel: System
+    - channel: Microsoft-Windows-Windows Defender/Operational
+    - channel: Microsoft-Windows-PowerShell/Operational
   #  - channel: Security
   #    remote: PC-DESPACHO    # wevtutil /r: (necesita permisos en el remoto)

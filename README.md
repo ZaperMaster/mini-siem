@@ -39,6 +39,26 @@ python -m minisiem sigma-import latest                    # importa reglas de Si
 python -m pytest                                          # tests
 ```
 
+## Tus datos
+
+Todo se gestiona desde la vista **Datos** del panel:
+
+- **Importar logs**: sube ficheros (auth.log, access.log de nginx, XML o JSON de
+  eventos de Windows) o pega líneas. Pasan por las reglas como si llegaran en
+  directo. Con `run` en marcha entran por la misma cola que el tráfico en vivo.
+- **Inventario de equipos**: tabla editable (nombre, IPs, criticidad, rol,
+  responsable, "avisar si calla"…). Se valida antes de guardar en `assets.yml`
+  y se aplica al momento.
+- **Conectar tus equipos**: los bloques de configuración listos para copiar
+  (este PC, otros Windows, Linux, nginx).
+- **Empezar de cero**: borra eventos, alertas, incidentes y bloqueos (escribiendo
+  BORRAR). Reglas, listas, excepciones, inventario y configuración no se tocan.
+  Desde la terminal: `python -m minisiem reset-data --yes`.
+
+Para traer el histórico de un Windows: `wevtutil qe Security /c:5000 /f:xml /e:Events > security.xml`
+y súbelo en Importar logs. Ojo con la retención: los eventos con más de 30 días
+(por defecto) se purgan en la siguiente pasada.
+
 ## Panel web
 
 `python -m minisiem run` arranca también el panel en <http://127.0.0.1:8080>
