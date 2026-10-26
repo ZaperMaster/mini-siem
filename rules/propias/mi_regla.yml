@@ -1,0 +1,23 @@
+title: Prueba 01
+id: aa48a5da-9bbe-4314-946d-b1743396e44a
+status: experimental
+level: medium
+description: Esperiemntooo
+tags:
+    - attack.initial_access
+logsource:
+    product: linux            # linux | windows | nginx (opcional)
+detection:
+    selection:
+        event.action: logon
+        event.outcome: success
+    filtro_lan:
+        source.ip|cidr: 192.168.0.0/16
+    condition: selection and not filtro_lan
+fields:                       # se añaden al resumen de la alerta
+    - source.ip
+tests:
+    match:
+        - {log.product: linux, event.action: logon, event.outcome: success, source.ip: 203.0.113.5}
+    nomatch:
+        - {log.product: linux, event.action: logon, event.outcome: success, source.ip: 192.168.1.5}
