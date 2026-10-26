@@ -30,13 +30,18 @@ BEHAVIOR_TYPES = {"first_seen", "volume_spike", "impossible_travel"}
 
 
 class StateStore:
-    """Estado por (correlación, clave). Sin `path`, solo en memoria."""
+    """Estado por (correlación, clave). Sin `path` ni `conn`, solo en memoria.
 
-    def __init__(self, path: str | None = None):
+    En `run` se le pasa la MISMA conexión que usa SQLiteStore (`conn`): con una conexión
+    propia, su escritura esperaría al bloqueo de la transacción de eventos aún sin
+    confirmar y pararía la ingesta."""
+
+    def __init__(self, path: str | None = None, conn: sqlite3.Connection | None = None):
         self.mem: dict[tuple, dict] = {}
-        self.db = None
-        if path:
+        self.db = conn
+        if path and conn is None:
             self.db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        if self.db is not None:
             self.db.execute("CREATE TABLE IF NOT EXISTS behavior_state (corr TEXT, key TEXT, state TEXT,"
                             " updated TEXT, PRIMARY KEY (corr, key))")
             for corr, key, state in self.db.execute("SELECT corr, key, state FROM behavior_state"):

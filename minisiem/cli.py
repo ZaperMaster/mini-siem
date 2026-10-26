@@ -288,7 +288,7 @@ def cmd_run(args, cfg):
                                                 for c in notifier.channels))
     from .behavior import StateStore
     engine = Engine(ruleset, cfg["tz"], sinks, cfg["dedup_seconds"],
-                    state_store=StateStore(cfg["database"]))  # lo aprendido sobrevive a reinicios
+                    state_store=StateStore(conn=store.db))  # misma conexión: sin bloqueos
     enrichment = _enrichment(cfg)
     retention = _retention(cfg)
     pipeline = Pipeline(engine, store, enrich=_wire_enrichment(engine, enrichment))

@@ -102,7 +102,11 @@ class Engine:
                 else:
                     alerts.append(alert)
             for corr in self.by_rule.get(rule.name, ()):
-                alert = self._correlate(corr, rule, ev)
+                try:
+                    alert = self._correlate(corr, rule, ev)
+                except Exception:  # una correlación rota no debe parar el procesado del evento
+                    log.exception("error en la correlación %s", corr.title)
+                    continue
                 if alert:
                     alerts.append(alert)
 

@@ -225,3 +225,26 @@ def test_attack_on_repo_rules():
     cov = coverage(items)
     assert cov["covered"] >= 10
     assert any(t["id"].startswith("T1110") for c in cov["columns"] for t in c["techniques"])
+
+
+def test_behavior_state_shares_store_connection(tmp_path):
+    """Regresión: en `run` el estado aprendido usaba otra conexión a la misma base y se
+    quedaba esperando al bloqueo de los eventos sin confirmar, parando la ingesta."""
+    import time
+    from minisiem.rules import Sources, load_rules
+    root = Path(__file__).resolve().parent.parent
+    store = SQLiteStore(tmp_path / "s.db")
+    eng = Engine(load_rules(Sources(root / "rules", root / "lists", root / "exceptions")), UTC, [store],
+                 state_store=StateStore(conn=store.db))
+    t = time.perf_counter()
+    for i in range(5):
+        e = ev(i, host__name="srv", user__name=f"u{i}", **{"event.category": "authentication",
+                                                           "event.action": "logon", "source.ip": "192.168.1.19"})
+        eng.process(e)
+        store.add_event(e)                       # deja una transacción de eventos abierta
+    assert time.perf_counter() - t < 5           # antes: ~10 s de espera por evento
+    store.flush()
+    assert store.db.execute("SELECT count(*) FROM behavior_state").fetchone()[0] > 0
+    titles = [r[0] for r in store.db.execute("SELECT title FROM alerts")]
+    assert "Fuerza bruta - muchos fallos desde la misma IP" in titles
+    store.close()
