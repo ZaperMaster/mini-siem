@@ -5,6 +5,9 @@ data/
 *.db-shm
 *.jsonl
 
+# --- secretos y ajustes de este equipo ---
+config.local.yaml
+
 # --- Python ---
 __pycache__/
 *.pyc
@@ -21,6 +24,7 @@ rules/.sigmahq.nuevo/
 # listas descargadas y la de IPs bloqueadas (se regeneran), salvo tu lista propia
 intel/*.txt
 !intel/lista_local.txt
+intel/attack.json
 # certificados y claves privadas
 tls/
 # reglas borradas desde el panel

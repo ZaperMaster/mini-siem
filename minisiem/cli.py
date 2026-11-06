@@ -10,14 +10,21 @@
     python -m minisiem intel-update                       # descarga las listas de amenazas
     python -m minisiem purge --dry-run                    # qué borraría la retención
     python -m minisiem sigma-import latest                # importa reglas de SigmaHQ
+    python -m minisiem update                             # actualiza la app desde GitHub
+    python -m minisiem backup                             # copia de seguridad de los datos
+    python -m minisiem geoip-update / attack-update       # bases GeoIP y catálogo ATT&CK
+    python -m minisiem set-password / tls-cert --ip IP    # seguridad del panel y de syslog
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import logging
+import os
 import sys
+import urllib.request
 from pathlib import Path
 
 from .config import load_config
@@ -95,6 +102,10 @@ def _wire_enrichment(engine, mgr):
 
 async def _enrichment_tasks(cfg, mgr, interval=5.0):
     from .enrich import feeds_from_config, update_feeds
+    from .maintenance import geoip_outdated, geoip_update
+    geoip_files = (cfg.get("enrichment") or {}).get("geoip") or []
+    geoip_dir = Path(geoip_files[0]).parent if geoip_files else None
+    next_geoip = 3600.0
     every = (cfg.get("enrichment") or {}).get("update_every")
     period = parse_timespan(every) if every else None
     feeds = [f for f in feeds_from_config(cfg) if f.url]
@@ -108,6 +119,72 @@ async def _enrichment_tasks(cfg, mgr, interval=5.0):
         mgr.reload_if_changed()
         await asyncio.sleep(interval)
         elapsed += interval
+        next_geoip -= interval
+        if next_geoip <= 0:     # DB-IP publica una base cada mes
+            next_geoip = 86400.0
+            if geoip_dir and (cfg.get("enrichment") or {}).get("geoip_auto_update", True) \
+                    and geoip_outdated(geoip_dir):
+                try:
+                    log.info("GeoIP actualizada: %s", await asyncio.to_thread(geoip_update, geoip_dir))
+                except Exception as exc:
+                    log.warning("no se pudo actualizar GeoIP: %s", exc)
+
+
+async def _backup_task(cfg):
+    from .maintenance import backup_db, list_backups
+    b = cfg["backup"]
+    every = parse_timespan(b["every"])
+    newest = list_backups(b["dir"])
+    wait = 300 if not newest else every   # primera copia poco después de arrancar
+    while True:
+        await asyncio.sleep(wait)
+        wait = every
+        try:
+            path = await asyncio.to_thread(backup_db, cfg["database"], b["dir"], int(b["keep"]))
+            log.info("copia de seguridad: %s", path.name)
+        except Exception:
+            log.exception("error haciendo la copia de seguridad")
+
+
+async def _watchdog_task(url: str, every: float):
+    """Aviso de vida: un servicio externo (healthchecks.io...) avisa si dejan de llegar."""
+    def ping():
+        urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "mini-siem"}), timeout=15).close()
+    while True:
+        try:
+            await asyncio.to_thread(ping)
+        except OSError as exc:
+            log.warning("no se pudo enviar el aviso de vida: %s", exc)
+        await asyncio.sleep(every)
+
+
+async def _windows_state_task(engine, every: float = 60):
+    while True:
+        await asyncio.sleep(every)
+        try:
+            engine.save_windows()
+        except Exception:
+            log.exception("error guardando las ventanas de correlación")
+
+
+async def _update_task(cfg, restart, first_wait: float = 120):
+    from .maintenance import apply_update, update_status
+    up = cfg["update"]
+    every = parse_timespan(up["every"])
+    await asyncio.sleep(first_wait)
+    while True:
+        st = await asyncio.to_thread(update_status, cfg["repo_dir"], up["branch"])
+        if st.get("available"):
+            log.info("hay una versión nueva en GitHub (%s commits)", st["behind"])
+            if up.get("auto") and os.environ.get("MINISIEM_SUPERVISED"):
+                try:
+                    res = await asyncio.to_thread(apply_update, cfg["repo_dir"], up["branch"])
+                    if res.get("updated"):
+                        log.info("actualizado a %s, reiniciando", res["to"])
+                        restart()
+                except Exception as exc:
+                    log.error("no se pudo actualizar: %s", exc)
+        await asyncio.sleep(every)
 
 
 async def _retention_task(db_path, policy):
@@ -229,6 +306,60 @@ async def _expire_blocks(responder, every: float = 60):
             log.exception("error quitando bloqueos caducados")
 
 
+def cmd_backup(args, cfg):
+    from .maintenance import backup_db
+    print(backup_db(cfg["database"], cfg["backup"]["dir"], int(cfg["backup"]["keep"])))
+
+
+def cmd_update(args, cfg):
+    from .maintenance import apply_update, update_status, version_string
+    print("versión:", version_string(cfg["repo_dir"]))
+    if args.check:
+        st = update_status(cfg["repo_dir"], cfg["update"]["branch"])
+        print(st.get("error") or f"{st['behind']} commit(s) nuevos en GitHub")
+        return
+    try:
+        res = apply_update(cfg["repo_dir"], cfg["update"]["branch"])
+    except RuntimeError as exc:
+        sys.exit(f"no se actualizó: {exc}")
+    print(f"actualizado a {res['to']}: reinicia el SIEM" if res.get("updated") else "ya está al día")
+
+
+def cmd_geoip_update(args, cfg):
+    from .maintenance import geoip_update
+    files = (cfg.get("enrichment") or {}).get("geoip") or []
+    dest = Path(files[0]).parent if files else Path(cfg["repo_dir"]) / "geoip"
+    print("actualizadas:", ", ".join(geoip_update(dest)))
+
+
+def cmd_attack_update(args, cfg):
+    from .maintenance import attack_update
+    print(attack_update(Path(cfg["intel_dir"]) / "attack.json"), "técnicas de ATT&CK guardadas")
+
+
+def cmd_set_password(args, cfg):
+    from .maintenance import update_local
+    pw = getpass.getpass("Contraseña nueva del panel: ")
+    if len(pw) < 8:
+        sys.exit("usa al menos 8 caracteres")
+    if pw != getpass.getpass("Repítela: "):
+        sys.exit("no coinciden")
+    update_local(cfg["local_config"], {"web": {"password": pw}})
+    print("guardada en config.local.yaml (no va a git). Reinicia el SIEM para aplicarla.")
+
+
+def cmd_tls_cert(args, cfg):
+    from .maintenance import make_certificate, update_local
+    try:
+        res = make_certificate(Path(cfg["repo_dir"]) / "tls", args.ip or [])
+    except (RuntimeError, OSError) as exc:
+        sys.exit(str(exc))
+    update_local(cfg["local_config"], {"inputs": {"syslog": {"tls": {
+        "port": args.port, "cert": "tls/siem.crt", "key": "tls/siem.key"}}}})
+    print(f"certificado creado; syslog TLS en el puerto {args.port} tras reiniciar el SIEM")
+    print("huella para el agente (-CertThumbprint):", res["thumbprint"])
+
+
 def cmd_reset_data(args, cfg):
     from .dataops import reset_data
     if not args.yes:
@@ -280,8 +411,7 @@ def cmd_run(args, cfg):
     manager = RuleManager.from_config(cfg)
     ruleset = _ruleset(cfg)
     notifier = _notifier(cfg)
-    store = SQLiteStore(cfg["database"], cfg["store_events"], _policy(cfg),
-                        [notifier] if notifier.channels else [])
+    store = SQLiteStore(cfg["database"], cfg["store_events"], _policy(cfg), [notifier])
     sinks = [ConsoleSink(), JsonlSink(cfg["alerts_file"]), store]
     if notifier.channels:
         log.info("notificaciones: %s", ", ".join(f"{c.name} (desde {c.min_level}, por {c.on})"
@@ -289,10 +419,18 @@ def cmd_run(args, cfg):
     from .behavior import StateStore
     engine = Engine(ruleset, cfg["tz"], sinks, cfg["dedup_seconds"],
                     state_store=StateStore(conn=store.db))  # misma conexión: sin bloqueos
+    restored = engine.load_windows()
+    if restored:
+        log.info("recuperadas %d ventanas de correlación abiertas", restored)
     enrichment = _enrichment(cfg)
     retention = _retention(cfg)
     pipeline = Pipeline(engine, store, enrich=_wire_enrichment(engine, enrichment))
-    queue = IngestQueue(pipeline, int((cfg["inputs"].get("syslog") or {}).get("queue_size", 20000)))
+    syslog_cfg = cfg["inputs"].get("syslog") or {}
+    queue = IngestQueue(pipeline, int(syslog_cfg.get("queue_size", 20000)))
+    try:
+        queue.set_allow(syslog_cfg.get("allow"))
+    except ValueError as exc:
+        sys.exit(str(exc))
     responder = _responder(cfg, enrichment)
     from .dataops import Importer
     importer = Importer(cfg, manager, enrichment, queue)
@@ -304,6 +442,21 @@ def cmd_run(args, cfg):
                 engine.emit([back])
         pipeline.on_event.append(on_event)
     log.info("%d reglas, %d correlaciones cargadas", len(ruleset.rules), len(ruleset.correlations))
+    loop_box = {}
+
+    def stop_for_restart():
+        """Guarda lo pendiente y sale con el código que hace reiniciar al supervisor."""
+        from .maintenance import RESTART_CODE
+        engine.save_windows()
+        store.flush()
+        os._exit(RESTART_CODE)
+
+    def request_restart() -> bool:
+        if not os.environ.get("MINISIEM_SUPERVISED") or "loop" not in loop_box:
+            return False
+        loop_box["loop"].call_soon_threadsafe(stop_for_restart)
+        return True
+
     web = cfg.get("web") or {}
     if web.get("enabled"):
         from .web import start_in_background
@@ -311,15 +464,20 @@ def cmd_run(args, cfg):
                             web.get("password"), manager, cfg["tz"], cfg["dedup_seconds"],
                             {"enrichment": enrichment, "retention": retention, "heartbeat": heartbeat,
                              "ingest": queue, "responder": responder, "importer": importer,
-                             "assets_file": cfg["assets_file"]})
+                             "assets_file": cfg["assets_file"], "cfg": cfg, "notifier": notifier,
+                             "restart": request_restart})
 
     async def main():
         queue.q = asyncio.Queue(queue.maxsize)  # la cola debe crearse dentro del bucle
-        importer.loop = asyncio.get_running_loop()   # las subidas del panel entran por la cola
+        importer.loop = loop_box["loop"] = asyncio.get_running_loop()  # las subidas entran por la cola
         if not cfg["inputs"].get("syslog"):
             asyncio.ensure_future(queue.consume())
         tasks = [periodic_flush(store), manager.watch(engine), _enrichment_tasks(cfg, enrichment),
                  _retention_task(cfg["database"], retention)]
+        tasks += [_windows_state_task(engine), _backup_task(cfg), _update_task(cfg, stop_for_restart)]
+        wd = cfg.get("watchdog") or {}
+        if wd.get("ping_url"):
+            tasks.append(_watchdog_task(wd["ping_url"], parse_timespan(wd.get("every", "5m"))))
         if responder:
             tasks.append(_expire_blocks(responder))
         if heartbeat:
@@ -346,6 +504,7 @@ def cmd_run(args, cfg):
     except KeyboardInterrupt:
         pass
     finally:
+        engine.save_windows()
         store.close()
         log.info("parado; %d eventos procesados", pipeline.count)
 
@@ -391,7 +550,7 @@ def cmd_web(args, cfg):
     server = make_server(cfg["database"], host, port, web.get("password"),
                          RuleManager.from_config(cfg), cfg["tz"], cfg["dedup_seconds"],
                          {"enrichment": (enr := _enrichment(cfg)), "retention": _retention(cfg),
-                          "responder": _responder(cfg, enr), "assets_file": cfg["assets_file"],
+                          "responder": _responder(cfg, enr), "assets_file": cfg["assets_file"], "cfg": cfg,
                           "importer": __import__("minisiem.dataops", fromlist=["Importer"]).Importer(
                               cfg, RuleManager.from_config(cfg), enr)})
     print(f"Panel en http://{host}:{port}  (Ctrl+C para salir)")
@@ -493,6 +652,15 @@ def main(argv=None):
     sub.add_parser("rules", help="valida y lista las reglas y pasa sus tests")
     sub.add_parser("notify-test", help="envía un mensaje de prueba a cada canal de notificación")
     sub.add_parser("intel-update", help="descarga las listas de amenazas configuradas")
+    sub.add_parser("backup", help="copia de seguridad de la base de datos")
+    up = sub.add_parser("update", help="actualiza la app desde GitHub")
+    up.add_argument("--check", action="store_true", help="solo comprueba si hay versión nueva")
+    sub.add_parser("geoip-update", help="descarga las bases DB-IP del mes")
+    sub.add_parser("attack-update", help="descarga el catálogo de técnicas de MITRE ATT&CK")
+    sub.add_parser("set-password", help="pone contraseña al panel web")
+    tc = sub.add_parser("tls-cert", help="crea un certificado para syslog TLS")
+    tc.add_argument("--ip", action="append", help="IP del SIEM (repetible)")
+    tc.add_argument("--port", type=int, default=6514)
     rd = sub.add_parser("reset-data", help="borra todos los eventos, alertas e incidentes (empezar de cero)")
     rd.add_argument("--yes", action="store_true", help="confirmar")
     si = sub.add_parser("sigma-import", help="importa reglas de SigmaHQ (carpeta, zip, URL o 'latest')")
@@ -523,4 +691,6 @@ def main(argv=None):
     {"run": cmd_run, "replay": cmd_replay, "alerts": cmd_alerts, "rules": cmd_rules,
      "test-rule": cmd_test_rule, "web": cmd_web, "notify-test": cmd_notify_test,
      "intel-update": cmd_intel_update, "purge": cmd_purge, "sigma-import": cmd_sigma_import,
-     "reset-data": cmd_reset_data}[args.cmd](args, cfg)
+     "reset-data": cmd_reset_data, "backup": cmd_backup, "update": cmd_update,
+     "geoip-update": cmd_geoip_update, "attack-update": cmd_attack_update,
+     "set-password": cmd_set_password, "tls-cert": cmd_tls_cert}[args.cmd](args, cfg)

@@ -1,4 +1,6 @@
 # Configuración del Mini-SIEM. Las rutas relativas son relativas a este fichero.
+# Lo que no debe ir a git (contraseña, tokens, TLS) va en config.local.yaml, que se
+# fusiona encima de este fichero. El panel y `set-password`/`tls-cert` lo escriben solos.
 
 # Zona horaria para "time.hour" (logins fuera de horario) y para los syslog sin zona.
 # "local" o un nombre IANA como Europe/Madrid (en Windows requiere: pip install tzdata)
@@ -21,6 +23,25 @@ web:
   #                        # que pongas al entrar firma los comentarios
   # public_url: http://192.168.1.10:8080   # para poner enlaces en las notificaciones
 
+# Copias de seguridad de la base de datos (data/ no va a git)
+backup:
+  every: 24h
+  keep: 7
+  dir: data/backups
+
+# Actualización automática desde GitHub. Solo se aplica con el servicio instalado
+# (agents/instalar-minisiem.ps1); si no, el panel avisa y `python -m minisiem update`.
+update:
+  auto: true
+  every: 6h
+  branch: main
+
+# Aviso de vida: un servicio externo te avisa si el SIEM deja de dar señales. Crea un
+# "check" gratis en healthchecks.io y pega su URL en config.local.yaml:
+# watchdog:
+#   ping_url: https://hc-ping.com/tu-uuid
+#   every: 5m
+
 # Retención: lo más antiguo se borra solo (con `run`, cada `every`).
 # Las alertas e incidentes ABIERTOS no se borran nunca. "never" = no borrar.
 # Ver qué borraría:  python -m minisiem purge --dry-run
@@ -38,10 +59,10 @@ assets:
 # Enriquecimiento de eventos antes de las reglas (se recarga solo al cambiar los ficheros)
 intel_dir: intel
 enrichment:
-  # GeoIP: una o varias bases .mmdb. Gratis y sin registro: DB-IP Lite
-  #   https://db-ip.com/db/lite.php  (dbip-country-lite-AAAA-MM.mmdb y dbip-asn-lite)
-  # o MaxMind GeoLite2 (requiere cuenta). Licencia DB-IP: CC BY 4.0.
-  # Actualízalas cada mes (salen el día 1) descargando de nuevo los mismos ficheros.
+  # GeoIP: una o varias bases .mmdb. Con `run` se renuevan solas cada mes
+  # (geoip_auto_update: false lo desactiva; a mano: python -m minisiem geoip-update).
+  # Gratis y sin registro: DB-IP Lite, https://db-ip.com/db/lite.php (licencia CC BY 4.0).
+  # También vale MaxMind GeoLite2 (requiere cuenta y descarga manual).
   geoip:
     - geoip/dbip-country-lite.mmdb
     - geoip/dbip-asn-lite.mmdb
@@ -126,14 +147,12 @@ inputs:
     udp_port: 5514          # cómodo, pero sin garantías: lo que no cabe en la cola se pierde
     tcp_port: 5514          # recomendado: el emisor espera si el SIEM va cargado
     queue_size: 20000
-    # TLS (RFC 5425). Certificado autofirmado de ejemplo:
-    #   openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/siem.key -out tls/siem.crt
-    #           -days 825 -subj "/CN=siem" -addext "subjectAltName=IP:192.168.1.10"
-    # tls:
-    #   port: 6514
-    #   cert: tls/siem.crt
-    #   key: tls/siem.key
-    #   ca: tls/clientes-ca.crt   # opcional: exige certificado de cliente
+    # Solo estos emisores pueden mandar logs: sin esto, cualquiera de la red inyecta
+    # eventos falsos. Vacío = todos. Lo rechazado se cuenta en el panel.
+    allow: [127.0.0.1, 192.168.1.0/24]
+    # TLS (RFC 5425): python -m minisiem tls-cert --ip 192.168.1.10
+    # crea el certificado y lo activa en config.local.yaml. Para exigir certificado de
+    # cliente, añade allí inputs.syslog.tls.ca: tls/clientes-ca.crt
 
   # Ficheros locales que se siguen como `tail -F` (tipos: syslog, nginx, winjson)
   files: []
@@ -153,5 +172,6 @@ inputs:
     - channel: System
     - channel: Microsoft-Windows-Windows Defender/Operational
     - channel: Microsoft-Windows-PowerShell/Operational
+    - channel: Microsoft-Windows-Sysmon/Operational   # tras agents/instalar-sysmon.ps1
   #  - channel: Security
   #    remote: PC-DESPACHO    # wevtutil /r: (necesita permisos en el remoto)

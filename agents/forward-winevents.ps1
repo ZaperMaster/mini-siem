@@ -49,7 +49,7 @@ foreach ($c in $Channels) {
     if (Get-WinEvent -ListLog $c -ErrorAction SilentlyContinue) { $active += $c }
     else { Write-Host "Canal no disponible, se omite: $c" }
 }
-if (-not $active) { throw "Ningún canal disponible" }
+if (-not $active) { throw "Ningun canal disponible" }
 
 # --- marcadores -------------------------------------------------------------------------
 $state = @{}
@@ -144,7 +144,7 @@ while ($true) {
             }
             if ($sent -gt 0) { Save-State }
         }
-        if ($failures -gt 0) { Write-Host "Conexión recuperada"; $failures = 0 }
+        if ($failures -gt 0) { Write-Host "Conexion recuperada"; $failures = 0 }
         Start-Sleep -Seconds $Interval
     }
     catch {

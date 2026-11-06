@@ -76,8 +76,27 @@ class IngestQueue:
         self.q: asyncio.Queue = asyncio.Queue(maxsize)
         self.maxsize = maxsize
         self.stats = {"received": {"udp": 0, "tcp": 0, "tls": 0, "import": 0}, "dropped": 0,
-                      "processed": 0, "max_depth": 0, "connections": 0, "rejected_frames": 0}
+                      "processed": 0, "max_depth": 0, "connections": 0, "rejected_frames": 0,
+                      "rejected_senders": 0}
         self.senders: dict[str, float] = {}
+        self.allow = None      # IPSet de emisores permitidos; None = todos
+
+    def set_allow(self, nets) -> None:
+        from .enrich import IPSet
+        if not nets:
+            self.allow = None
+            return
+        self.allow = IPSet()
+        for n in nets:
+            if not self.allow.add(str(n)):
+                raise ValueError(f"inputs.syslog.allow: IP o red no válida: {n}")
+
+    def permitted(self, peer: str) -> bool:
+        """Un equipo de fuera de la lista no puede inyectar eventos falsos."""
+        if self.allow is None or peer in self.allow:
+            return True
+        self.stats["rejected_senders"] += 1
+        return False
 
     def _note(self, transport: str, peer: str):
         self.stats["received"][transport] += 1
@@ -163,6 +182,8 @@ class _UDP(asyncio.DatagramProtocol):
         self.queue = queue
 
     def datagram_received(self, data, addr):
+        if not self.queue.permitted(addr[0]):
+            return
         # RFC 5426: un datagrama = un mensaje (solo se parte si trae varios syslog seguidos)
         text = data.decode("utf-8", "replace").strip("\r\n\x00")
         lines = text.splitlines()
@@ -195,6 +216,9 @@ async def serve_syslog(queue: IngestQueue, host: str, udp_port: int | None, tcp_
     def make_client(transport: str):
         async def client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
             peer = (writer.get_extra_info("peername") or ("?",))[0]
+            if not queue.permitted(peer):
+                writer.close()
+                return
             queue.stats["connections"] += 1
             try:
                 async for msg in read_frames(reader):
@@ -285,6 +309,8 @@ async def poll_windows(pipeline: Pipeline, channel: str = "Security", remote: st
                 pipeline.handle_events(normalize_windows(r, pipeline.tz) for r in records)
                 last = records[-1]["RecordId"]
                 if state_path:
+                    if pipeline.store:
+                        pipeline.store.flush()  # el marcador no avanza por delante de lo guardado
                     state[key] = last
                     state_path.parent.mkdir(parents=True, exist_ok=True)
                     state_path.write_text(json.dumps(state))

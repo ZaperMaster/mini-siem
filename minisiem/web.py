@@ -17,6 +17,7 @@ import io
 import hmac
 import json
 import logging
+import os
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
@@ -24,13 +25,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import cases
+from . import __version__, cases
 from .search import compile_search, parse_since
 from .outputs import init_db
 from .rules import LEVELS, RuleError
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
+STATIC_FILES = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript; charset=utf-8",
+                "icon-192.png": "image/png", "icon-512.png": "image/png"}
 MAX_LIMIT = 500
 MAX_BODY = 1_000_000
 MAX_UPLOAD = 50_000_000
@@ -231,6 +234,12 @@ class Dashboard:
         ingest = self.context.get("ingest")
         if ingest:
             out["ingest"] = ingest.snapshot()
+        cfg = self.context.get("cfg")
+        if cfg:
+            from .maintenance import list_backups
+            backups = list_backups(cfg["backup"]["dir"])
+            out["backups"] = {"count": len(backups), "newest": backups[0]["created"] if backups else None}
+            out["watchdog"] = bool((cfg.get("watchdog") or {}).get("ping_url"))
         mgr = self.context.get("enrichment")
         if mgr:
             out["enrichment"] = mgr.enricher.describe()
@@ -247,7 +256,12 @@ class Dashboard:
             "SELECT rule_id, count(*) AS n FROM alerts WHERE ts >= ? GROUP BY rule_id", (since,))}
         items = [SimpleNamespace(id=x.id, title=x.title, level=x.level, tags=x.tags, enabled=x.id in active)
                  for x in (*rs.all_rules, *rs.all_correlations)]
-        return {**coverage(items, hits), "days": days}
+        catalog = None
+        cfg = self.context.get("cfg")
+        path = Path(cfg["intel_dir"]) / "attack.json" if cfg else None
+        if path and path.exists():
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+        return {**coverage(items, hits, catalog), "days": days}
 
     # --- incidentes ------------------------------------------------------------------
     def incidents(self, q: dict) -> dict:
@@ -421,6 +435,53 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                 return hmac.compare_digest(pw.encode(), password.encode())
             return False
 
+        def _notifications(self, body: dict | None = None) -> dict:
+            from .maintenance import update_local
+            from .notify import KINDS, Notifier
+            cfg = dash.context["cfg"]
+            notifier = dash.context.setdefault("notifier", Notifier.from_config(cfg))
+            action = (body or {}).get("action")
+            if action == "test":
+                return {"results": [{"name": n, "ok": ok, "error": e} for n, ok, e in notifier.test()]}
+            if action == "add":
+                allowed = ("type", "name", "min_level", "on", "quiet_hours", "bot_token", "chat_id", "url", "token")
+                c = {k: str(body[k]).strip() for k in allowed if str(body.get(k) or "").strip()}
+                if c.get("type") not in KINDS:
+                    raise ValueError("elige un tipo de canal")
+                channel = KINDS[c["type"]](c)      # valida los campos obligatorios
+                cfg["notifications"] = [*cfg["notifications"], c]
+                update_local(cfg["local_config"], {"notifications": cfg["notifications"]})
+                notifier.channels.append(channel)
+            elif action == "remove":
+                i = int(body.get("index", -1))
+                if not 0 <= i < len(cfg["notifications"]):
+                    raise LookupError("ese canal no existe")
+                cfg["notifications"] = [c for n, c in enumerate(cfg["notifications"]) if n != i]
+                update_local(cfg["local_config"], {"notifications": cfg["notifications"]})
+                del notifier.channels[i]
+            elif action:
+                raise ValueError("acción desconocida")
+            # nunca se devuelven tokens ni URLs secretas al navegador
+            return {"channels": [{"type": c.get("type"), "min_level": c.get("min_level", "high"),
+                                  "on": c.get("on", "incidents"), "quiet_hours": c.get("quiet_hours"),
+                                  "target": c.get("chat_id") or "configurado"} for c in cfg["notifications"]],
+                    "errors": notifier.errors}
+
+        def _update(self, apply: bool = False) -> dict:
+            from .maintenance import apply_update, update_status, version_string
+            cfg = dash.context["cfg"]
+            branch = cfg["update"]["branch"]
+            restart = dash.context.get("restart")
+            if not apply:
+                return {**update_status(cfg["repo_dir"], branch), "version": version_string(cfg["repo_dir"]),
+                        "auto": cfg["update"].get("auto"), "supervised": bool(os.environ.get("MINISIEM_SUPERVISED"))}
+            try:
+                res = apply_update(cfg["repo_dir"], branch)
+            except RuntimeError as exc:
+                raise ValueError(str(exc))
+            res["restarting"] = bool(res.get("updated") and restart and restart())
+            return res
+
         def _data_action(self, what: str, body: dict) -> dict:
             from .dataops import inventory_save, reset_data
             enrichment = dash.context.get("enrichment")
@@ -544,6 +605,13 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
             actions = {"validate", "backtest", "save", "delete", "toggle"}
             if rules_api is not None and len(parts) == 3 and parts[:2] == ["api", "rules"]                     and parts[2] in actions:
                 return self._guard(getattr(rules_api, parts[2]), body)
+            if parts in (["api", "notifications"], ["api", "update", "apply"]):
+                if not writable:
+                    return self._json({"error": "panel en modo solo lectura: configura web.password"}, 403)
+                if "cfg" not in dash.context:
+                    return self._json({"error": "no disponible"}, 404)
+                return self._guard(self._notifications, body) if parts[1] == "notifications" \
+                    else self._guard(self._update, True)
             if parts in (["api", "inventory"], ["api", "data", "reset"]):
                 if not writable:
                     return self._json({"error": "panel en modo solo lectura: configura web.password"}, 403)
@@ -584,6 +652,8 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                 if not parts:
                     body = (STATIC / "index.html").read_bytes()
                     return self._send(200, body, "text/html; charset=utf-8")
+                if len(parts) == 1 and parts[0] in STATIC_FILES:
+                    return self._send(200, (STATIC / parts[0]).read_bytes(), STATIC_FILES[parts[0]])
                 if parts[0] != "api" or len(parts) < 2:
                     return self._json({"error": "no encontrado"}, 404)
                 route = parts[1]
@@ -621,7 +691,11 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                     from .dataops import inventory_read
                     return self._guard(inventory_read, dash.context["assets_file"])
                 if route == "me":
-                    return self._json({"writable": writable, "author": self._author()})
+                    return self._json({"writable": writable, "author": self._author(), "version": __version__})
+                if route == "notifications" and "cfg" in dash.context:
+                    return self._guard(self._notifications)
+                if route == "update" and "cfg" in dash.context:
+                    return self._guard(self._update)
                 if route == "rules" and rules_api is not None:
                     if len(parts) == 2:
                         return self._guard(rules_api.catalog)

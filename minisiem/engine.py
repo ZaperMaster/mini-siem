@@ -12,7 +12,7 @@ from collections import Counter, defaultdict, deque
 from datetime import timedelta, tzinfo
 
 from .behavior import BEHAVIOR_TYPES, Behavior
-from .event import LOCAL_TZ, add_time_fields, to_jsonable
+from .event import LOCAL_TZ, add_time_fields, parse_ts, to_jsonable
 from .rules import CATEGORY_ALIASES, Correlation, Rule, RuleSet
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,39 @@ class Engine:
             if sigs.get(cid) != self._sigs.get(cid):
                 del self.state[cid]
         self._sigs = sigs
+
+    # --- persistencia de las ventanas de correlación ---
+    def save_windows(self) -> None:
+        """Guarda las ventanas abiertas: 4 fallos de login no se olvidan al reiniciar."""
+        store = self.behavior.store
+        data = {}
+        for cid, buckets in self.state.items():
+            items = []
+            for key, b in buckets.items():
+                if isinstance(b, deque):
+                    items.append([list(key), "q", [to_jsonable(e) for _, e in list(b)[-200:]]])
+                else:
+                    items.append([list(key), "m", {n: to_jsonable(e) for n, (_, e) in b.items()}])
+            if items:
+                data[cid] = items
+        store.mem[("__windows__", "all")] = data
+        store.save("__windows__", "all")
+
+    def load_windows(self) -> int:
+        data = self.behavior.store.mem.get(("__windows__", "all")) or {}
+        live = {c.id for c in self.ruleset.correlations if c.type not in BEHAVIOR_TYPES}
+
+        def back(e):
+            return parse_ts(e["@timestamp"]), {**e, "@timestamp": parse_ts(e["@timestamp"])}
+        n = 0
+        for cid, items in data.items():
+            if cid not in live:
+                continue
+            for key, kind, payload in items:
+                self.state[cid][tuple(key)] = deque(back(e) for e in payload) if kind == "q" \
+                    else {name: back(e) for name, e in payload.items()}
+                n += 1
+        return n
 
     def _index_rules(self, rules) -> None:
         """Reglas candidatas por log.category del evento (en el orden original), para no

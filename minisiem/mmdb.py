@@ -9,7 +9,6 @@ existe para no depender de nada que haya que compilar.
 from __future__ import annotations
 
 import ipaddress
-import mmap
 import struct
 from pathlib import Path
 
@@ -96,8 +95,8 @@ class _Decoder:
 class Reader:
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        with open(self.path, "rb") as fh:
-            self.buf = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+        # en memoria y no mmap: en Windows un fichero mapeado no se puede sustituir
+        self.buf = self.path.read_bytes()
         start = self.buf.rfind(METADATA_MARKER, max(0, len(self.buf) - 128 * 1024))
         if start < 0:
             raise InvalidDatabaseError(f"{path}: no parece una base de datos MMDB")
@@ -163,4 +162,4 @@ class Reader:
         return self.data.decode(offset)[0]
 
     def close(self) -> None:
-        self.buf.close()
+        self.buf = b""

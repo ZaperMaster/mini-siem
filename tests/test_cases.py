@@ -181,4 +181,5 @@ def test_api_incident_flow(api):
     assert api("/api/stats")[1]["incidents_open"] == lst["total"]
     assert api("/api/incidents/9999/status", {"status": "closed"})[0] == 404
     assert api(f"/api/incidents/{nas['id']}/status", {"status": "raro"})[0] == 400
-    assert api("/api/me")[1] == {"writable": True, "author": "ana"}
+    me = api("/api/me")[1]
+    assert me["writable"] is True and me["author"] == "ana"

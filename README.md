@@ -39,6 +39,55 @@ python -m minisiem sigma-import latest                    # importa reglas de Si
 python -m pytest                                          # tests
 ```
 
+## La app: instalación completa y actualizaciones
+
+Para que funcione sola, en PowerShell como administrador:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File agents\instalar-minisiem.ps1            # este PC
+powershell -ExecutionPolicy Bypass -File agents\instalar-minisiem.ps1 -AbrirRed  # y recibe logs de la LAN
+powershell -ExecutionPolicy Bypass -File agents\instalar-minisiem.ps1 -Desinstalar
+```
+
+Crea una tarea programada que arranca al iniciar sesión (con tu usuario, elevada: Security
+necesita administrador y tu usuario tiene las credenciales de git), un supervisor que la
+reinicia si se cae y un acceso en el menú Inicio. Registro en `data/servicio.log`.
+
+El panel es una **app instalable** (PWA): abre `http://localhost:8080` en Edge o Chrome y
+pulsa **Instalar app**. Tiene ventana e icono propios y se recarga sola al cambiar de versión.
+
+**Actualizaciones.** Cada 6 h (`update.every`) el SIEM mira `origin/main`. Con el servicio
+instalado y `update.auto: true` aplica la versión nueva sin preguntar: solo avanza si no choca
+con tus cambios locales, pasa `minisiem rules` y reinicia; si esa comprobación falla, vuelve a
+la versión anterior. Sin el servicio, el panel muestra el aviso y `python -m minisiem update`
+la aplica. Solo llega a la app lo que está subido a `main` en GitHub.
+
+Otros scripts de [agents/](agents), todos con opción de deshacer y como administrador:
+
+| Script | Para qué |
+|---|---|
+| `activar-auditoria.ps1` | Procesos con línea de comandos (4688) y bloques de PowerShell (4104) |
+| `instalar-sysmon.ps1` | Sysmon de Microsoft con la configuración de SwiftOnSecurity |
+| `instalar-agente.ps1 -Siem IP` | Agente en otro Windows, como SYSTEM al arrancar |
+
+Comandos de mantenimiento:
+
+```bash
+python -m minisiem update --check     # ¿hay versión nueva?
+python -m minisiem backup             # copia de la base de datos (automática cada 24 h)
+python -m minisiem geoip-update       # DB-IP Lite del mes (automática con `run`)
+python -m minisiem attack-update      # catálogo ATT&CK: nombres y técnicas sin cubrir
+python -m minisiem set-password       # contraseña del panel, en config.local.yaml
+python -m minisiem tls-cert --ip 192.168.1.10   # certificado para syslog TLS
+```
+
+**`config.local.yaml`** se fusiona encima de `config.yaml` y no va a git: contraseña, tokens de
+notificación y TLS. Las notificaciones se añaden desde **Datos** en el panel y se guardan ahí.
+
+`inputs.syslog.allow` limita qué IPs pueden mandar logs; `watchdog.ping_url` hace ping a un
+servicio externo (healthchecks.io) para que te avise si el SIEM deja de dar señales. Las
+ventanas de correlación abiertas se guardan en la base de datos y sobreviven a un reinicio.
+
 ## Tus datos
 
 Todo se gestiona desde la vista **Datos** del panel:
@@ -527,8 +576,9 @@ está desactivada.
 
 ## Limitaciones conocidas
 
-- Sin TLS ni autenticación en el puerto syslog: úsalo solo en tu LAN.
-- El agente PowerShell envía por UDP (sin confirmación de entrega).
-- No soporta `temporal_ordered`, modificadores `base64*`/`windash` ni el
-  `category` de Sigma en `logsource`.
+- Syslog por UDP y TCP va sin cifrar: en la LAN limita los emisores con `inputs.syslog.allow`
+  y usa TLS si el tráfico sale de ella.
+- No soporta las correlaciones `temporal_ordered` de Sigma.
+- Sin parsers específicos de auditd ni entrega con RELP.
+- La app es una PWA más un servicio de Windows; no hay instalador `.exe` ni tienda.
 - Todo en un proceso; pensado para decenas de equipos, no miles.

@@ -26,9 +26,20 @@ DEFAULTS = {
     "enrichment": {},
     "retention": {},
     "incidents": {},
+    "backup": {"every": "24h", "keep": 7, "dir": "data/backups"},
+    "update": {"auto": True, "every": "6h", "branch": "main"},
+    "watchdog": {},
     "inputs": {"syslog": {"host": "0.0.0.0", "udp_port": 5514, "tcp_port": 5514},
                "files": [], "windows": []},
 }
+
+
+def deep_merge(base: dict, extra: dict) -> dict:
+    """Mapas recursivos; las listas y los valores simples de `extra` sustituyen."""
+    out = dict(base)
+    for k, v in extra.items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 
 def load_config(path: str | Path | None) -> dict:
@@ -39,11 +50,20 @@ def load_config(path: str | Path | None) -> dict:
         base = p.resolve().parent
         with open(p, encoding="utf-8") as fh:
             user = yaml.safe_load(fh) or {}
+        local = p.with_name("config.local.yaml")   # secretos y ajustes de este equipo (no va a git)
+        if local.exists():
+            user = deep_merge(user, yaml.safe_load(local.read_text(encoding="utf-8")) or {})
         cfg.update({k: v for k, v in user.items() if k != "inputs"})
         cfg["inputs"].update(user.get("inputs") or {})
 
     def resolve(v):
         return str((base / v).resolve()) if v else v
+
+    cfg["local_config"] = str(base / "config.local.yaml")
+    cfg["repo_dir"] = str(Path(__file__).resolve().parent.parent)
+    cfg["backup"] = {**DEFAULTS["backup"], **(cfg.get("backup") or {})}
+    cfg["backup"]["dir"] = resolve(cfg["backup"]["dir"])
+    cfg["update"] = {**DEFAULTS["update"], **(cfg.get("update") or {})}
 
     for key in ("rules_dir", "lists_dir", "exceptions_dir", "database", "alerts_file",
                 "assets_file", "intel_dir"):

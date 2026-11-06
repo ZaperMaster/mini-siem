@@ -35,8 +35,10 @@ def _slug(tag: str) -> str | None:
     return t[len("attack."):].replace("-", "_")
 
 
-def coverage(rules, hits: dict[str, int] | None = None) -> dict:
-    """`rules`: objetos con id, title, level, tags y `enabled`. `hits`: alertas por id de regla."""
+def coverage(rules, hits: dict[str, int] | None = None, catalog: dict | None = None) -> dict:
+    """`rules`: objetos con id, title, level, tags y `enabled`. `hits`: alertas por id de regla.
+    `catalog` (minisiem attack-update): nombres y técnicas que ninguna regla cubre."""
+    catalog = catalog or {}
     hits = hits or {}
     known = dict(TACTICS)
     tech: dict[str, dict] = {}
@@ -63,6 +65,15 @@ def coverage(rules, hits: dict[str, int] | None = None) -> dict:
             entry["tactics"] |= tactics
             for ta in tactics or {"sin_tactica"}:
                 by_tactic[ta].add(tid)
+    missing = 0
+    for tid, info in catalog.items():
+        if tid not in tech:
+            missing += 1
+            tech[tid] = {"id": tid, "rules": [], "active": 0, "alerts": 0, "tactics": set(info["tactics"])}
+            for ta in info["tactics"]:
+                by_tactic[ta].add(tid)
+    for tid, e in tech.items():
+        e["name"] = (catalog.get(tid) or {}).get("name")
     order = [s for s, _ in TACTICS] + sorted(set(by_tactic) - set(known) - {"sin_tactica"}) + \
         (["sin_tactica"] if "sin_tactica" in by_tactic else [])
     columns = []
@@ -77,6 +88,7 @@ def coverage(rules, hits: dict[str, int] | None = None) -> dict:
         })
     covered = {t for t, e in tech.items() if e["active"]}
     return {"columns": columns, "techniques": len(tech), "covered": len(covered),
-            "disabled_only": len(tech) - len(covered),
+            "disabled_only": len(tech) - len(covered) - missing, "missing": missing,
+            "catalog": bool(catalog),
             "parents_covered": len({t.split(".")[0] for t in covered}),
             "with_alerts": sum(1 for e in tech.values() if e["alerts"]), "untagged_rules": untagged}

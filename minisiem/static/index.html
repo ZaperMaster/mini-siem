@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mini-SIEM</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#111110">
 <style>
 :root {
   color-scheme: light;
@@ -285,6 +289,14 @@ label.field textarea { background: var(--surface-2); border: 1px solid var(--bor
 #d-inv td { padding: 4px; }
 pre[data-copied]::after { content: "  ✓ copiado"; color: var(--accent); }
 .danger-zone { border-color: var(--critical); }
+
+/* ---------- app ---------- */
+#update-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+#update-text { flex: 1; min-width: 200px; }
+#n-fields { display: grid; gap: 6px; margin-bottom: 6px; }
+#n-fields input { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.cov-cell.bnone { background: transparent; border: 1px dashed var(--border); color: var(--text-muted); }
+.cov-name { display: block; font: 11px/1.25 system-ui, sans-serif; opacity: .85; }
 </style>
 </head>
 <body>
@@ -302,9 +314,13 @@ pre[data-copied]::after { content: "  ✓ copiado"; color: var(--accent); }
     <span class="range" id="range"></span>
     <span class="spacer"></span>
     <span class="muted" id="updated"></span>
+    <button id="install" hidden title="Instalar como app en este equipo">Instalar app</button>
     <button id="auto" aria-pressed="true" title="Actualizar cada 10 s">Auto ⟳</button>
     <button id="theme" title="Cambiar tema">◐</button>
   </header>
+  <div id="update-bar" class="banner info" hidden>
+    <span id="update-text"></span><button id="update-now" class="primary">Actualizar ahora</button>
+  </div>
   <div id="view-panel">
 
   <section class="tiles" id="tiles" aria-label="Resumen"></section>
@@ -441,7 +457,8 @@ pre[data-copied]::after { content: "  ✓ copiado"; color: var(--accent); }
     <section class="tiles" id="c-summary" aria-label="Resumen de cobertura"></section>
     <section class="card">
       <h2>Cobertura MITRE ATT&amp;CK por táctica</h2>
-      <div class="filters"><input type="search" id="c-filter" placeholder="Filtrar por técnica (T1059) o regla…"></div>
+      <div class="filters"><input type="search" id="c-filter" placeholder="Filtrar por técnica (T1059) o regla…">
+        <label class="small"><input type="checkbox" id="c-gaps"> Mostrar técnicas sin cubrir</label></div>
       <div id="c-legend"></div>
       <div class="cov-wrap"><div id="c-matrix"></div></div>
       <p class="muted small">Según las etiquetas attack.* de tus reglas. Una técnica sin color solo la cubren reglas desactivadas; las que no aparecen no las cubre ninguna regla.</p>
@@ -485,6 +502,19 @@ pre[data-copied]::after { content: "  ✓ copiado"; color: var(--accent); }
         <section class="card">
           <h2>Conectar tus equipos</h2>
           <div id="d-connect"></div>
+        </section>
+        <section class="card">
+          <h2>Notificaciones</h2>
+          <p class="muted small">Avisan cuando se crea un incidente o sube de nivel. Los tokens se guardan en config.local.yaml, que no se sube a git.</p>
+          <ul class="rank" id="n-list"></ul>
+          <div class="filters" style="margin-top:10px">
+            <select id="n-type" aria-label="Canal"><option value="telegram">Telegram</option><option value="ntfy">ntfy</option><option value="discord">Discord</option><option value="slack">Slack</option></select>
+            <select id="n-level" aria-label="Nivel mínimo"><option value="medium">Desde medio</option><option value="high" selected>Desde alto</option><option value="critical">Solo críticos</option></select>
+            <input id="n-quiet" placeholder="Silencio: 23:30-07:30 (opcional)">
+          </div>
+          <div id="n-fields"></div>
+          <div class="statusbar"><button id="n-add" class="primary">Añadir canal</button><button id="n-test" hidden>Enviar prueba</button></div>
+          <div id="n-out" class="results"></div>
         </section>
         <section class="card danger-zone">
           <h2>Empezar de cero</h2>
@@ -1217,6 +1247,7 @@ $("#d-import").addEventListener("click", runImport);
 $("#d-inv-add").addEventListener("click", () => { $("#d-inv tbody").append(invRow({})); $("#d-inv-state").textContent = "sin guardar"; });
 $("#d-inv-save").addEventListener("click", saveInventory);
 $("#d-reset").addEventListener("click", resetData);
+$("#c-gaps").addEventListener("change", () => loadCoverage().catch(showError));
 let cDebounce;
 $("#c-filter").addEventListener("input", () => { clearTimeout(cDebounce); cDebounce = setTimeout(() => loadCoverage().catch(showError), 250); });
 $("#f-since").addEventListener("change", () => loadList().catch(showError));
@@ -1516,6 +1547,8 @@ async function loadAssets() {
     "pendiente de purgar": pend ? `${fmtNum(pend.events)} eventos · ${fmtNum(pend.alerts)} alertas · ${fmtNum(pend.incidents)} incidentes` : "—",
     "GeoIP": e.geoip.length ? e.geoip.join(", ") : "sin base de datos (enrichment.geoip)",
     "inventario": `${e.assets} equipo(s) en assets.yml`,
+    "copias de seguridad": sys.backups ? (sys.backups.count ? `${sys.backups.count} · última ${fmtTime(sys.backups.newest)}` : "ninguna todavía") : "—",
+    "aviso de vida": sys.watchdog ? "activado" : "sin configurar (watchdog.ping_url)",
   };
   const g = sys.ingest;
   if (g) {
@@ -1545,7 +1578,7 @@ async function loadCoverage() {
   $("#c-summary").replaceChildren(
     ...[["Técnicas con reglas activas", fmtNum(c.covered)],
         ["Técnicas principales (sin subtécnicas)", fmtNum(c.parents_covered)],
-        ["Solo con reglas desactivadas", fmtNum(c.disabled_only)],
+        ...(c.catalog ? [["Sin ninguna regla", fmtNum(c.missing)]] : [["Solo con reglas desactivadas", fmtNum(c.disabled_only)]]),
         [`Con alertas (${c.days} días)`, fmtNum(c.with_alerts)],
         ["Reglas sin etiquetas ATT&CK", fmtNum(c.untagged_rules)]]
       .map(([l, v]) => el("div", { class: "card tile" }, el("div", { class: "label" }, l), el("div", { class: "value" }, v))));
@@ -1555,21 +1588,23 @@ async function loadCoverage() {
     el("span", { class: "cov-key" }, el("span", { class: "alert-dot" }, "●"), "con alertas"));
   const q = $("#c-filter").value.trim().toLowerCase();
   $("#c-matrix").replaceChildren(...c.columns.map((col) => {
-    const techs = col.techniques.filter((t) => !q || t.id.toLowerCase().includes(q)
-      || t.rules.some((r) => r.title.toLowerCase().includes(q)));
+    const techs = col.techniques.filter((t) => (t.rules.length || $("#c-gaps").checked)
+      && (!q || t.id.toLowerCase().includes(q) || (t.name || "").toLowerCase().includes(q)
+      || t.rules.some((r) => r.title.toLowerCase().includes(q))));
     return el("div", { class: "cov-col" },
       el("div", { class: "cov-head" }, el("div", {}, col.name), el("div", { class: "muted small" }, `${techs.length} técnicas`)),
       ...techs.map((t) => el("button", {
-        class: `cov-cell b${t.active ? covBin(t.active) : 0}`,
-        title: `${t.id}: ${t.active} regla(s) activa(s), ${t.rules.length} en total, ${t.alerts} alerta(s) en ${c.days} días`,
+        class: `cov-cell ${t.rules.length ? `b${t.active ? covBin(t.active) : 0}` : "bnone"}`,
+        title: `${t.id}${t.name ? ` ${t.name}` : ""}: ${t.active} regla(s) activa(s), ${t.rules.length} en total, ${t.alerts} alerta(s) en ${c.days} días`,
         onclick: () => openTechnique(t, col.name),
-      }, el("span", { class: "cov-id" }, t.id), el("span", { class: "cov-n" }, String(t.active)),
+      }, el("span", { class: "cov-id" }, t.id, t.name ? el("span", { class: "cov-name" }, t.name) : ""),
+         el("span", { class: "cov-n" }, String(t.active)),
          t.alerts ? el("span", { class: "alert-dot", "aria-label": `${t.alerts} alertas` }, "●") : "")));
   }));
 }
 
 function openTechnique(t, tactic) {
-  $("#d-title").replaceChildren(`${t.id} · ${tactic}`);
+  $("#d-title").replaceChildren(`${t.id}${t.name ? ` ${t.name}` : ""} · ${tactic}`);
   $("#d-body").replaceChildren(
     el("p", {}, el("a", { href: t.url, target: "_blank", rel: "noopener" }, `Ver ${t.id} en attack.mitre.org`),
       el("span", { class: "muted" }, ` · ${t.active} activa(s) de ${t.rules.length} · ${t.alerts} alerta(s)`)),
@@ -1798,8 +1833,104 @@ function renderConnect() {
 
 async function loadData() {
   renderConnect();
-  await loadInventory();
+  await Promise.all([loadInventory(), loadNotifications()]);
 }
+
+/* ================= app instalable, actualizaciones y notificaciones ================= */
+let installPrompt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; $("#install").hidden = false; });
+addEventListener("appinstalled", () => { $("#install").hidden = true; });
+$("#install").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $("#install").hidden = true;
+});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+async function checkUpdate() {
+  let u;
+  try { u = await api("/api/update"); } catch { return; }
+  const bar = $("#update-bar");
+  bar.hidden = !u.available;
+  if (!u.available) return;
+  $("#update-text").textContent = `Hay una versión nueva (${u.behind} cambio${u.behind === 1 ? "" : "s"})${u.changes?.[0] ? `: ${u.changes[0]}` : ""}`;
+  $("#update-now").hidden = !ME.writable;
+}
+
+$("#update-now").addEventListener("click", async () => {
+  const btn = $("#update-now");
+  btn.disabled = true;
+  $("#update-text").textContent = "Actualizando…";
+  try {
+    const r = await post("/api/update/apply", {});
+    if (r.restarting) {
+      $("#update-text").textContent = "Actualizado. Reiniciando el SIEM…";
+      setTimeout(() => location.reload(), 8000);
+    } else {
+      $("#update-text").textContent = r.updated ? "Actualizado. Reinicia el SIEM para aplicarlo." : "Ya estaba al día.";
+    }
+  } catch (e) { $("#update-text").textContent = `No se pudo actualizar: ${e.message}`; btn.disabled = false; }
+});
+
+/* si el servidor cambia de versión mientras la app está abierta, se recarga sola */
+let seenVersion = null;
+setInterval(async () => {
+  try {
+    const { version } = await api("/api/me");
+    if (seenVersion && version !== seenVersion && !dirty()) location.reload();
+    seenVersion = version;
+  } catch {}
+}, 60000);
+
+/* --- notificaciones --- */
+const CH_FIELDS = {
+  telegram: [["bot_token", "Token del bot (de @BotFather)"], ["chat_id", "Tu chat_id (de @userinfobot)"]],
+  ntfy: [["url", "https://ntfy.sh/un-tema-largo-y-secreto"], ["token", "Token (opcional)"]],
+  discord: [["url", "URL del webhook de Discord"]],
+  slack: [["url", "URL del webhook de Slack"]],
+};
+
+function renderChannelFields() {
+  $("#n-fields").replaceChildren(...CH_FIELDS[$("#n-type").value].map(([k, ph]) =>
+    el("input", { "data-n": k, placeholder: ph, spellcheck: "false", autocomplete: "off" })));
+}
+
+async function loadNotifications() {
+  const r = await api("/api/notifications").catch(() => null);
+  if (!r) return;
+  const rows = r.channels.map((c, i) => el("li", {},
+    el("span", { class: "name" }, c.type, el("span", { class: "muted small" }, ` · desde ${LEVEL_ES[c.min_level] || c.min_level}${c.quiet_hours ? ` · silencio ${c.quiet_hours}` : ""}`)),
+    el("button", { class: "linklike", onclick: () => notifAction({ action: "remove", index: i }) }, "quitar")));
+  $("#n-list").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, "Ningún canal: el SIEM no te avisa de nada todavía")]));
+  $("#n-test").hidden = !r.channels.length;
+}
+
+async function notifAction(body) {
+  const out = $("#n-out");
+  try {
+    const r = await post("/api/notifications", body);
+    if (body.action === "test") {
+      out.replaceChildren(...r.results.map((x) => checkRow(x.ok, x.ok ? `${x.name}: mensaje enviado` : x.name, x.error)));
+    } else {
+      out.replaceChildren();
+      $("#n-fields").querySelectorAll("input").forEach((i) => { i.value = ""; });
+    }
+    await loadNotifications();
+  } catch (e) { out.replaceChildren(el("div", { class: "banner" }, e.message)); }
+}
+
+$("#n-type").addEventListener("change", renderChannelFields);
+$("#n-add").addEventListener("click", () => {
+  const body = { action: "add", type: $("#n-type").value, min_level: $("#n-level").value, quiet_hours: $("#n-quiet").value };
+  $("#n-fields").querySelectorAll("input").forEach((i) => { body[i.dataset.n] = i.value; });
+  notifAction(body);
+});
+$("#n-test").addEventListener("click", () => notifAction({ action: "test" }));
+renderChannelFields();
+setTimeout(checkUpdate, 3000);
+setInterval(checkUpdate, 3600e3);
 
 refresh();
 setAuto(true);
