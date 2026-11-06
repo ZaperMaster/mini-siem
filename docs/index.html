@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mini-SIEM</title>
+<meta name="description" content="SIEM casero: recoge los logs de tus equipos, detecta con reglas Sigma y te avisa al móvil.">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f6f5f1; --surface: #ffffff; --ink: #191a1c; --muted: #5e6064; --line: #dcdad3;
+  --accent: #1f5fbf; --alert: #b3261e; --ok: #1d7a46; --warn: #8a5a00;
+  --code-bg: #17181b; --code-ink: #e8e8e4; --code-muted: #9a9ca1;
+  --gutter: max(16px, env(safe-area-inset-left));
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101113; --surface: #17181b; --ink: #ecece8; --muted: #a0a2a7; --line: #2b2d31;
+    --accent: #79aef5; --alert: #f2857d; --ok: #62c58f; --warn: #e3b35b;
+    --code-bg: #0b0c0d; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101113; --surface: #17181b; --ink: #ecece8; --muted: #a0a2a7; --line: #2b2d31;
+  --accent: #79aef5; --alert: #f2857d; --ok: #62c58f; --warn: #e3b35b;
+  --code-bg: #0b0c0d; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 400 17px/1.6 "IBM Plex Sans", system-ui, sans-serif;
+}
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 var(--gutter); }
+a { color: var(--accent); }
+code, pre, .mono { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; }
+h1, h2, h3 { line-height: 1.15; font-weight: 600; margin: 0; letter-spacing: -0.015em; }
+
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0; }
+.brand { font-weight: 600; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+.brand svg { width: 22px; height: 22px; color: var(--accent); }
+.top a { font-size: 15px; text-decoration: none; }
+.top a:hover { text-decoration: underline; }
+
+.hero { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; align-items: center; padding: 40px 0 72px; }
+h1 { font-size: clamp(38px, 6vw, 58px); }
+.lead { font-size: 19px; color: var(--muted); margin: 20px 0 28px; max-width: 30em; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.btn {
+  display: inline-block; padding: 12px 20px; border-radius: 6px; font-weight: 500; font-size: 16px;
+  text-decoration: none; background: var(--accent); color: var(--bg);
+}
+.btn.ghost { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.btn:hover { opacity: .88; }
+
+/* del log a la alerta */
+.trace { background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 20px; font-size: 13.5px; line-height: 1.7; min-width: 0; }
+.trace .label { color: var(--code-muted); font-size: 12px; margin-top: 14px; }
+.trace .label:first-child { margin-top: 0; }
+.trace p { margin: 0; overflow-wrap: anywhere; }
+.trace .dim { color: var(--code-muted); }
+.trace .hit { color: #ff9d94; }
+.trace .fields { color: #a9cbf7; }
+.trace .alert {
+  margin-top: 6px; padding: 10px 12px; border-left: 3px solid #ff7b70;
+  background: rgba(255, 123, 112, .1); color: #fff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .trace .step { animation: in .4s both; }
+  .trace .step:nth-child(n+3) { animation-delay: .5s; }
+  .trace .step:nth-child(n+5) { animation-delay: 1s; }
+  @keyframes in { from { opacity: 0; transform: translateY(6px); } }
+}
+
+section { padding: 60px 0; border-top: 1px solid var(--line); }
+h2 { font-size: 30px; margin-bottom: 8px; }
+.sub { color: var(--muted); margin: 0 0 32px; max-width: 38em; }
+
+.does { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px 56px; margin: 0; }
+.does dt { font-weight: 600; }
+.does dd { margin: 4px 0 0; color: var(--muted); }
+
+.numbers { display: flex; flex-wrap: wrap; gap: 16px 48px; margin: 36px 0 0; padding: 0; list-style: none; }
+.numbers b { display: block; font: 500 30px/1.2 "IBM Plex Mono", monospace; }
+.numbers span { color: var(--muted); font-size: 15px; }
+
+ol.install { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; gap: 28px; }
+ol.install > li { counter-increment: s; display: grid; grid-template-columns: 40px minmax(0, 1fr); }
+ol.install > li::before { content: counter(s); font: 500 22px/1.3 "IBM Plex Mono", monospace; color: var(--accent); }
+ol.install h3 { font-size: 18px; margin-bottom: 4px; }
+ol.install p { margin: 0 0 10px; color: var(--muted); }
+.cmd { display: flex; align-items: stretch; background: var(--code-bg); border-radius: 6px; min-width: 0; }
+.cmd pre { margin: 0; padding: 12px 14px; color: var(--code-ink); font-size: 14px; overflow-x: auto; flex: 1; min-width: 0; }
+.cmd button {
+  flex: none; border: 0; border-left: 1px solid #2f3136; background: none; color: var(--code-muted);
+  font: 500 13px "IBM Plex Sans", sans-serif; padding: 0 14px; cursor: pointer; border-radius: 0 6px 6px 0; min-height: 44px;
+}
+.cmd button:hover { color: #fff; }
+
+.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; }
+.flow li { padding: 14px 20px 0 0; border-top: 2px solid var(--accent); position: relative; }
+.flow li::before { content: ""; position: absolute; top: -6px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.flow b { display: block; margin-bottom: 4px; }
+.flow span { color: var(--muted); font-size: 15.5px; }
+.fallback { margin: 28px 0 0; padding: 14px 16px; border-left: 3px solid var(--ok); background: var(--surface); }
+
+.limits { margin: 0; padding: 0 0 0 20px; color: var(--muted); }
+.limits li { margin-bottom: 8px; }
+.limits b { color: var(--ink); font-weight: 500; }
+
+footer { border-top: 1px solid var(--line); padding: 28px 0 calc(36px + env(safe-area-inset-bottom)); color: var(--muted); font-size: 14.5px; }
+footer p { margin: 0 0 6px; }
+
+@media (max-width: 820px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 20px; }
+  .does { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li { border-top: 0; border-left: 2px solid var(--accent); padding: 0 0 22px 20px; }
+  .flow li::before { top: 6px; left: -6px; }
+  section { padding: 44px 0; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.3 8.5 8 10 4.7-1.5 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5" stroke-linecap="round"/></svg>
+      Mini-SIEM
+    </div>
+    <a href="https://github.com/ZaperMaster/mini-siem">GitHub</a>
+  </header>
+
+  <div class="hero">
+    <div>
+      <h1>Entérate de lo que pasa en tus equipos.</h1>
+      <p class="lead">Recoge los logs de los PC, routers y servidores de casa, los compara con reglas de detección y te avisa al móvil cuando algo no cuadra. Todo corre en tu propio PC.</p>
+      <div class="actions">
+        <a class="btn" href="#instalar">Instalar</a>
+        <a class="btn ghost" href="http://localhost:8080" target="_blank" rel="noopener">Abrir mi panel</a>
+      </div>
+    </div>
+    <div class="trace mono" role="img" aria-label="Ejemplo: cinco inicios de sesión fallidos en un log se convierten en una alerta de fuerza bruta">
+      <p class="label step">entra por syslog</p>
+      <p class="step"><span class="dim">sshd[2144]:</span> <span class="hit">Failed password</span> for admin from 203.0.113.7</p>
+      <p class="label step">se normaliza y se enriquece</p>
+      <p class="step fields">event.outcome=failure user.name=admin source.ip=203.0.113.7 source.geo.country_iso_code=NL</p>
+      <p class="label step">5 fallos en 5 minutos</p>
+      <p class="step alert"><b>ALTO</b> · Fuerza bruta contra admin desde 203.0.113.7 → incidente abierto, aviso enviado</p>
+    </div>
+  </div>
+
+  <section>
+    <h2>Qué hace</h2>
+    <p class="sub">Lo que hace un SIEM de empresa, a la escala de una casa y sin servidores aparte.</p>
+    <dl class="does">
+      <div><dt>Recoge de todo</dt><dd>Syslog por UDP, TCP o TLS, Event Log de Windows, Sysmon, nginx, DNS y firewall. Un agente ligero para los otros PC.</dd></div>
+      <div><dt>Detecta con reglas Sigma</dt><dd>Escribes y pruebas reglas en el propio panel, importas las de SigmaHQ y las compruebas contra tus datos antes de activarlas.</dd></div>
+      <div><dt>Aprende lo normal</dt><dd>Primera vez visto, picos de volumen, viaje imposible y equipos que dejan de dar señales.</dd></div>
+      <div><dt>Agrupa y avisa</dt><dd>Las alertas relacionadas forman un incidente. Te llega por Telegram, ntfy, Discord, Slack, webhook o correo, con horas de silencio.</dd></div>
+      <div><dt>Da contexto</dt><dd>País y operador de cada IP, listas de IPs maliciosas, tu inventario de equipos y un mapa de cobertura MITRE ATT&amp;CK.</dd></div>
+      <div><dt>Responde</dt><dd>Bloquea una IP desde la alerta, siempre con confirmación, publicando una lista para tu router o con tu propio comando.</dd></div>
+    </dl>
+    <ul class="numbers">
+      <li><b>1.192</b><span>reglas disponibles</span></li>
+      <li><b>12</b><span>correlaciones propias</span></li>
+      <li><b>174</b><span>tests automáticos</span></li>
+      <li><b>1</b><span>dependencia (PyYAML)</span></li>
+    </ul>
+  </section>
+
+  <section id="instalar">
+    <h2>Instalarla como app</h2>
+    <p class="sub">Windows 10 u 11 con Python 3 y Git. El repositorio es privado: necesitas acceso con tu cuenta de GitHub.</p>
+    <ol class="install">
+      <li><div>
+        <h3>Descarga el código</h3>
+        <div class="cmd"><pre>git clone https://github.com/ZaperMaster/mini-siem.git</pre><button type="button">Copiar</button></div>
+      </div></li>
+      <li><div>
+        <h3>Instala el servicio</h3>
+        <p>En PowerShell como administrador, dentro de la carpeta. Arranca al iniciar sesión, se reinicia si se cae y crea el acceso en el menú Inicio. Con <code>-AbrirRed</code> recibe también logs de tu red local.</p>
+        <div class="cmd"><pre>powershell -ExecutionPolicy Bypass -File agents\instalar-minisiem.ps1</pre><button type="button">Copiar</button></div>
+      </div></li>
+      <li><div>
+        <h3>Instala la app</h3>
+        <p>Abre <a href="http://localhost:8080" target="_blank" rel="noopener">localhost:8080</a> y pulsa <b>Instalar app</b> en la barra superior. Tendrá su propia ventana e icono.</p>
+      </div></li>
+      <li><div>
+        <h3>Conecta tu móvil y tus otros PC</h3>
+        <p>En la vista <b>Datos</b> añades un canal de notificaciones y copias el comando para cada equipo.</p>
+      </div></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Se actualiza sola</h2>
+    <p class="sub">Como cualquier otra app: tú no haces nada. Si prefieres decidir, cámbialo a manual y usa el botón del aviso.</p>
+    <ol class="flow">
+      <li><b>Mira</b><span>Cada 6 horas pregunta a GitHub si hay versión nueva.</span></li>
+      <li><b>Descarga</b><span>Solo avanza si no choca con tus cambios locales.</span></li>
+      <li><b>Comprueba</b><span>Carga las reglas y pasa sus tests con el código nuevo.</span></li>
+      <li><b>Reinicia</b><span>El servicio arranca la versión nueva y la ventana se recarga.</span></li>
+    </ol>
+    <p class="fallback">Si la comprobación falla, vuelve sola a la versión anterior. La base de datos tiene además copia diaria, y las bases GeoIP se renuevan cada mes.</p>
+  </section>
+
+  <section>
+    <h2>Lo que conviene saber</h2>
+    <ul class="limits">
+      <li><b>Es una app web instalable, no un .exe.</b> Funciona en Windows y se ve desde el móvil en tu red, si abres el panel con contraseña.</li>
+      <li><b>Sin Sysmon ve mucho menos.</b> Trae scripts para activarlo junto con la auditoría de Windows.</li>
+      <li><b>Avisar necesita tus tokens.</b> Sin un canal configurado solo verás las alertas en el panel.</li>
+      <li><b>No sustituye a un antivirus.</b> Detecta lo que sus fuentes registran y sus reglas contemplan.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p>Uso personal. Reglas de SigmaHQ bajo Detection Rule License 1.1.</p>
+    <p>Datos de IP de <a href="https://db-ip.com">DB-IP</a> (CC BY 4.0). MITRE ATT&amp;CK® es marca de The MITRE Corporation.</p>
+  </footer>
+</div>
+<script>
+document.querySelectorAll(".cmd button").forEach((b) => {
+  b.addEventListener("click", async () => {
+    const text = b.previousElementSibling.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+      b.textContent = "Copiado";
+    } catch (e) {
+      const range = document.createRange();
+      range.selectNodeContents(b.previousElementSibling);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      b.textContent = "Ctrl+C";
+    }
+    setTimeout(() => { b.textContent = "Copiar"; }, 1600);
+  });
+});
+</script>
+</body>
+</html>
