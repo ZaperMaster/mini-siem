@@ -13,6 +13,28 @@ Windows ──agente PS / wevtutil┘                (ECS-lite)        + correla
                                                                                   webhook
 ```
 
+**Web del proyecto:** <https://zapermaster.github.io/mini-siem/>
+
+<p align="center">
+  <img src="docs/capturas/panel-oscuro.png" alt="Panel de Mini-SIEM: alertas por nivel, alertas por hora, reglas más disparadas e IPs con más fallos" width="920">
+</p>
+
+## Capturas
+
+Hechas con los logs de ejemplo de [samples/](samples): fuerza bruta y password spraying por
+SSH, ataques web contra nginx y un usuario creado y convertido en administrador en Windows.
+
+| | |
+|---|---|
+| ![Incidentes agrupados por equipo e IP](docs/capturas/incidentes.png) | ![Detalle de un incidente con su cronología](docs/capturas/incidente-detalle.png) |
+| **Incidentes**: las alertas relacionadas se agrupan en un incidente | **Detalle del incidente**: cronología, entidades y estado |
+| ![Detalle de una alerta con sus evidencias](docs/capturas/alerta-detalle.png) | ![Editor de reglas Sigma con tests](docs/capturas/reglas.png) |
+| **Alerta**: los eventos que la dispararon, ya enriquecidos | **Reglas**: editor Sigma con validación, tests y backtesting |
+| ![Cobertura MITRE ATT&CK](docs/capturas/cobertura-attack.png) | ![Inventario de equipos](docs/capturas/equipos.png) |
+| **Cobertura MITRE ATT&CK** por táctica | **Equipos**: inventario, criticidad y último log |
+| ![Panel en tema claro](docs/capturas/panel-claro.png) | |
+| **Tema claro** (sigue al del sistema) | |
+
 ## Instalación
 
 ```bash
