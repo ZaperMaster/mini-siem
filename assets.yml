@@ -10,6 +10,9 @@
 #   silence_after: avisar si no manda logs en este tiempo (15m, 2h...) o "never"
 #                (por defecto, heartbeat.after de config.yaml)
 #   role, owner, tags, description: libres
+#
+# Esto es un EJEMPLO. Para tu inventario real crea assets.local.yml (mismo formato):
+# no se sube a git y, si existe, se usa en lugar de este archivo. El panel guarda ahí.
 
 - name: PC-PRINCIPAL
   criticality: high

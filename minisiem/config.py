@@ -68,6 +68,11 @@ def load_config(path: str | Path | None) -> dict:
     for key in ("rules_dir", "lists_dir", "exceptions_dir", "database", "alerts_file",
                 "assets_file", "intel_dir"):
         cfg[key] = resolve(cfg[key])
+    # Inventario propio (no se sube a git): si existe assets.local.yml, se usa en lugar del ejemplo
+    if cfg["assets_file"]:
+        own = Path(cfg["assets_file"]).with_name("assets.local.yml")
+        if Path(cfg["assets_file"]).name == "assets.yml" and own.exists():
+            cfg["assets_file"] = str(own)
     enr = dict(cfg.get("enrichment") or {})
     geo = enr.get("geoip") or []
     enr["geoip"] = [resolve(g) for g in (geo if isinstance(geo, list) else [geo])]

@@ -7,6 +7,7 @@ data/
 
 # --- secretos y ajustes de este equipo ---
 config.local.yaml
+assets.local.yml
 
 # --- Python ---
 __pycache__/
