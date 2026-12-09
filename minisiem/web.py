@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript; charset=utf-8",
                 "icon-192.png": "image/png", "icon-512.png": "image/png"}
+STATIC_PATHS = {name: STATIC / name for name in STATIC_FILES}
 MAX_LIMIT = 500
 MAX_BODY = 1_000_000
 MAX_UPLOAD = 50_000_000
@@ -652,8 +653,10 @@ def make_handler(dash: Dashboard, password: str | None, rules_api=None, local_on
                 if not parts:
                     body = (STATIC / "index.html").read_bytes()
                     return self._send(200, body, "text/html; charset=utf-8")
-                if len(parts) == 1 and parts[0] in STATIC_FILES:
-                    return self._send(200, (STATIC / parts[0]).read_bytes(), STATIC_FILES[parts[0]])
+                # la ruta sale de una tabla fija, nunca de lo que pide el navegador
+                static = STATIC_PATHS.get(parts[0]) if len(parts) == 1 else None
+                if static:
+                    return self._send(200, static.read_bytes(), STATIC_FILES[parts[0]])
                 if parts[0] != "api" or len(parts) < 2:
                     return self._json({"error": "no encontrado"}, 404)
                 route = parts[1]
