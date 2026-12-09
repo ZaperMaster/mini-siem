@@ -1,0 +1,26 @@
+# Dependabot: avisa y abre PRs cuando hay versiones nuevas o vulnerabilidades en las dependencias.
+# Las actualizaciones se agrupan en un único PR al mes por ecosistema para no llenar el repo de PRs.
+version: 2
+updates:
+  # Dependencias de Python (requirements.txt)
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      python:
+        patterns: ["*"]
+
+  # Acciones usadas en los flujos de GitHub Actions
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "ci"
+    groups:
+      acciones:
+        patterns: ["*"]
