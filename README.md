@@ -604,3 +604,7 @@ está desactivada.
 - Sin parsers específicos de auditd ni entrega con RELP.
 - La app es una PWA más un servicio de Windows; no hay instalador `.exe` ni tienda.
 - Todo en un proceso; pensado para decenas de equipos, no miles.
+
+## Licencia
+
+[MIT](LICENSE) © 2026 Alejandro Zapata. Las reglas de SigmaHQ que se importan con `sigma-import` no forman parte del repositorio y tienen su propia licencia (DRL 1.1).
